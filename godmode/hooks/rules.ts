@@ -1,4 +1,5 @@
 import type { ReviewRule } from './code-review'
+import { branchPatternOfAnswers } from './branch-pattern'
 import { prNumberOf } from './host'
 import { autoMergeOf, careOf, COMMIT_WRITES, finalReviewOf, mergeConditionsOf } from './project-rules'
 import type { Care, CommitWrites, FinalReview, MergeCondition } from './project-rules'
@@ -173,8 +174,8 @@ export type LoopSettings = {
   worktreeFolder?: string
   /** The branch new ticket branches start from; found from `origin/HEAD` when unset. */
   baseBranch?: string
-  /** The start of a new ticket branch's name. */
-  branchPrefix: string
+  /** A new ticket branch's name, as a pattern of `{KEY}`, `{key}` and `{slug}` (D80). */
+  branchPattern: string
 }
 
 /** The answers' names for each setting, for messages that say how to change one. */
@@ -197,7 +198,7 @@ export const SETTING = {
   verdictFromReviewerOnly: 'verdictFromReviewerOnly',
   worktreeFolder: 'worktreeFolder',
   baseBranch: 'baseBranch',
-  branchPrefix: 'branchPrefix',
+  branchPattern: 'branchPattern',
 } as const
 
 const booleanOf = (value: Answer | undefined, fallback: boolean) => {
@@ -253,7 +254,7 @@ export const settingsOf = (answers: Readonly<Record<string, Answer>>): LoopSetti
     verdictFromReviewerOnly: booleanOf(answers[SETTING.verdictFromReviewerOnly], true),
     worktreeFolder: textOf(answers[SETTING.worktreeFolder]),
     baseBranch: textOf(answers[SETTING.baseBranch]),
-    branchPrefix: textOf(answers[SETTING.branchPrefix]) ?? 'godmode/',
+    branchPattern: branchPatternOfAnswers(answers),
   }
 }
 

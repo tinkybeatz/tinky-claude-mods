@@ -933,3 +933,23 @@ D69)" notes above mark where D69-D73 change earlier decisions.
     No review turns godmode's own review off unless the person asks for one. It folds D77's
     approvals into the same answer; a note from before it reads its old merge conditions,
     and `update` offers the question.
+
+- **D80. Branch names follow the project, as a pattern, and godmode knows its own branches by
+  its record — decided by Gael 2026-12-02.** A live setup could not name branches the way the
+  project's commit hook wanted (the ticket key first, as filed): the old setting was only a
+  prefix, an empty one fell back to `godmode/`, and the key was always lowercased.
+  - **A pattern, not a prefix.** `branchPattern` holds `{KEY}` (the key as filed), `{key}`
+    (lowercased) and `{slug}` (the title's first few words). A person may type a pattern in
+    any words (`<ticketId>-<description>`) or an example (`PROJ-123-short-title`). A pattern
+    with no key, an unknown placeholder or a name git refuses is refused with the reason,
+    and an empty one is refused, never read as "use the default".
+  - **Read from the project.** Setup reads a commit hook that takes the key out of the
+    branch (the key first when its regex is anchored), then a doc line about branches, then
+    the shape most of the team's recent branches on `origin` share. The summary shows an
+    example and its source; with nothing found, the person is asked, with
+    `{KEY}-{slug}` first. `godmode/{key}-{slug}` stays the default only when nothing is known.
+  - **Its own branches by record.** godmode records each branch it makes. Only a recorded
+    branch is its own to delete freely, and `/godmode reset` removes only recorded ones; a
+    branch from before the record counts only under a pattern with a fixed folder
+    (`godmode/`). A note from before D80 reads its prefix as `<prefix>{key}-{slug}`, and
+    `update` offers the new question, with the pattern the project shows suggested first.

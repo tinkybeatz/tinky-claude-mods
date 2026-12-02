@@ -490,3 +490,40 @@ test('a count typed in words is asked again with the reason, never dropped', asy
   expect(person.asked).toEqual(['Fix rounds', 'Fix rounds', 'Save setup'])
   expect(personalNote(world).answers.fixRoundLimit).toBe(4)
 })
+
+// ---------------------------------------------------------------------------
+// Branch names (D80)
+
+test('a 0.9.0 note is offered the branch names, the pattern the team\'s branches show first; its old prefix goes', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.9.1' })
+  await setUpProject(world, { sharedAnswers: { tracker: 'none', qaMode: 'none', who: 'alone', finalReview: 'godmode', branchPrefix: 'godmode/' }, personalAnswers: { care: 'careful' } }, '0.9.0')
+  world.answer = run => (run.argv.includes('for-each-ref') ? { exitCode: 0, stdout: 'origin/main\norigin/PROJ-1-a\norigin/PROJ-2-b\norigin/PROJ-3-c\n' } : undefined)
+  const person = mount(on, world)
+
+  await godmode($, 'setup')
+  resultOf(await call($, 'setup_questionnaire', { change: ['update'] }))
+  resultOf(await call($, 'setup_finish'))
+
+  expect(person.asked).toEqual(['Update', 'Branches', 'Save setup'])
+  expect(person.offered.Branches).toEqual(['PROJ-123-short-description (suggested)', 'godmode/proj-123-short-description'])
+  expect(sharedNote(world).answers.branchPattern).toBe('{KEY}-{slug}')
+  expect(sharedNote(world).answers).not.toHaveProperty('branchPrefix')
+})
+
+test('the branches topic asks again, a typed pattern is saved, and setup_finish never sets the pattern through `answers`', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.9.1' })
+  await setUpProject(world, { sharedAnswers: { tracker: 'none', qaMode: 'none', branchPattern: 'godmode/{key}-{slug}' } }, '0.9.1')
+  const person = mount(on, world, { Branches: 'feature/<ticket>-<description>' })
+  const before = noteFiles(world)
+
+  await godmode($, 'setup')
+  const bypass = await call($, 'setup_finish', { answers: { branchPattern: '{KEY}-{slug}' } })
+  expect(bypass.deny).toContain('`branchPattern` is set by a question')
+  expect(noteFiles(world)).toEqual(before)
+
+  resultOf(await call($, 'setup_questionnaire', { change: ['branches'] }))
+  resultOf(await call($, 'setup_finish'))
+
+  expect(person.offered.Branches?.[0]).toBe('godmode/proj-123-short-description (current)')
+  expect(sharedNote(world).answers.branchPattern).toBe('feature/{KEY}-{slug}')
+})

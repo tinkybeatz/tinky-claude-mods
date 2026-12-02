@@ -74,6 +74,11 @@ commits for your explicit ask becomes one setup question instead of a clash afte
 rules come from the project's own word first: written rules in the repo or in Jira, then the
 pattern in the team's latest tickets, shown as a few plain sentences to confirm, then your
 answer, with a basic ticket template offered first.
+Since 0.9.1, ticket branches follow the project's own naming, as a pattern such as
+`{KEY}-{slug}` (`PROJ-123-short-description`): setup reads it from a commit hook that takes
+the ticket key out of the branch, a doc that states it, or the shape of the team's recent
+branches, and asks only when none shows one. godmode treats as its own only the branches it
+recorded making. `/godmode setup` (topic `branches`) changes the pattern.
 After a godmode update, `/godmode audit` checks
 each project's saved setup against the new version and the project as it is now, in the
 open session; it changes nothing until you pick the fixes. `/godmode reset` wipes every

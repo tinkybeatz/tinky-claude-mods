@@ -155,6 +155,27 @@ test('worktrees: a clean, pushed one goes with its local branch; one holding wor
   expect(world.branches).toEqual(['main', 'godmode/t-2-filters', 'godmode/t-3-totals', 'my-spike'])
 })
 
+test('worktrees under a pattern with no fixed start: only a branch godmode recorded making is wiped; a teammate\'s in the same folder stays (D80)', async ($, on) => {
+  const world = makeWorld()
+  world.files.set(`${REPO}/AGENTS.md`, '# The team\'s own agent rules\n')
+  await setUpProject(world, { storage: 'committed', sharedAnswers: { tracker: 'jira', branchPattern: '{KEY}-{slug}' } })
+  world.worktrees = [
+    { path: '/work/app-worktrees/PROJ-1', branch: 'PROJ-1-export', isPushed: true },
+    { path: '/work/app-worktrees/PROJ-2', branch: 'PROJ-2-teammate-fix', isPushed: true },
+  ]
+  world.branches.push('PROJ-1-export', 'PROJ-2-teammate-fix')
+  const person = mount(on, world, 'Wipe', { [`madeBranches:${FIRST_COMMIT}`]: ['PROJ-1-export'] })
+
+  await godmode($, 'reset')
+
+  expect(person.logs).toContain('- worktree /work/app-worktrees/PROJ-1 and its local branch PROJ-1-export (clean and pushed)')
+  expect(person.logs.some(line => line.includes('PROJ-2'))).toBe(false)
+  expect(world.worktrees.map(tree => tree.path)).toEqual(['/work/app-worktrees/PROJ-2'])
+  expect(world.branches).toEqual(['main', 'PROJ-2-teammate-fix'])
+  // The record of made branches is godmode's own, and goes with the rest.
+  expect(person.store.has(`madeBranches:${FIRST_COMMIT}`)).toBe(false)
+})
+
 test('Cancel deletes nothing, and godmode stays as it was', async ($, on) => {
   const world = makeWorld()
   await setUp(world, 'committed')

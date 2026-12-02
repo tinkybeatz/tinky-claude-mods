@@ -1,3 +1,4 @@
+import { checkedBranchPattern } from './branch-pattern'
 import { CARE, COMMIT_WRITES, conditionIdsIn, FINAL_REVIEWS, WHO } from './project-rules'
 import { QA_MODES, QA_SIGNALS } from './role'
 import type { Answer } from './storage'
@@ -7,7 +8,7 @@ import type { Answer } from './storage'
  * answer passes through it when it is given (the dialog, `given`, `setup_finish`'s
  * `answers`) and again when a saved note is read, so a value saved before a rule existed is
  * repaired where that is safe and flagged where it is not. Plain data and pure helpers:
- * `storage.ts` reads notes through it, so it imports nothing at run time but `role.ts`.
+ * `storage.ts` reads notes through it, so it imports only plain data and pure helpers.
  */
 
 /** How godmode treats approving a PR (D74): never unasked, or once review and QA passed. */
@@ -22,6 +23,8 @@ type Rule = {
   /** The `/godmode setup` topic whose questions set the answer; none for a free setting. */
   topic?: string
   check: (value: Answer) => Checked
+  /** An empty answer is refused, not kept as "decide later": the loop cannot run without one. */
+  isRequired?: true
 }
 
 /** A saved answer the rules changed, in the note's `half`. */
@@ -117,6 +120,16 @@ const branch = (what: string, isPrefix: boolean): Rule => ({
     return text === '' || !REF_BAD.test(name) ? ok(text) : bad(`${shown(value)} is not a usable ${what}: git refuses spaces, "..", and ~ ^ : ? * [ \\ in a branch name`)
   },
 })
+
+/** A ticket branch's name pattern (D80): typed placeholders or an example, read as `{KEY}-{slug}` and checked. */
+const branchPattern: Rule = {
+  topic: 'branches',
+  isRequired: true,
+  check: value => {
+    const checked = checkedBranchPattern(String(value))
+    return 'pattern' in checked ? ok(checked.pattern) : bad(checked.problem)
+  },
+}
 
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
 const TEAM = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
@@ -267,7 +280,9 @@ export const ANSWER_RULES: Readonly<Record<string, Rule>> = {
   humanReviewCount: count('merging'),
   humanReviewers: { ...people, topic: 'merging' },
   baseBranch: branch('branch name', false),
-  branchPrefix: branch('branch prefix', true),
+  branchPattern,
+  // A note from before D80 names a prefix; `branch-pattern.ts` reads it as `<prefix>{key}-{slug}`.
+  branchPrefix: { ...branch('branch prefix', true), topic: 'branches' },
   stack: plain(),
 }
 
@@ -276,10 +291,16 @@ const ruleOf = (key: string): Rule => ANSWER_RULES[key] ?? (key.endsWith('Comman
 /** The `/godmode setup` topic that asks an answer again; undefined for a free setting. */
 export const topicOf = (key: string) => ruleOf(key).topic
 
+/** What to give instead of an empty answer, for a key that needs one. */
+const EMPTY_REASON: Readonly<Record<string, string>> = {
+  branchPattern: 'give a pattern such as {KEY}-{slug} ({KEY} the ticket key as filed, {key} in lowercase, {slug} a few words of the title), or an example such as PROJ-123-short-description',
+}
+
 /** One answer through its key's rule. An empty answer ("decide later") always passes, as nothing. */
 export const checkAnswer = (key: string, value: Answer): Checked => {
-  if (typeof value === 'string' && value.trim() === '') return ok('')
-  return ruleOf(key).check(value)
+  const rule = ruleOf(key)
+  if (typeof value === 'string' && value.trim() === '') return rule.isRequired === true ? bad(`${key} cannot be empty: ${EMPTY_REASON[key] ?? 'give a value'}`) : ok('')
+  return rule.check(value)
 }
 
 /**

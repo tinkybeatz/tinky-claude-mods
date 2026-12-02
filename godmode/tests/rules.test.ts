@@ -110,7 +110,7 @@ test('settings take their defaults, and every rule can be changed', () => {
     isWorktreeGuardOn: true,
     requiresReadyTicket: true,
     isReviewStartOn: true,
-    branchPrefix: 'godmode/',
+    branchPattern: 'godmode/{key}-{slug}',
   })
 
   const changed = settingsOf({

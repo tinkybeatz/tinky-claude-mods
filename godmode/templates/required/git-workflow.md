@@ -9,7 +9,9 @@ stepping on each other and keep `{{baseBranch}}` always releasable.
   own branch. A worktree has its own files, staging area and checked-out branch, while
   sharing the repository's history, so one agent's `git add` or checkout never touches
   another's work.
-- Branch names: `{{branchPrefix}}<ticket>-<short-title>`, in lowercase with dashes.
+- Branch names follow `{{branchPattern}}`, like `{{branchExample}}`: `{KEY}` is the ticket key
+  as filed, `{key}` the same in lowercase, and `{slug}` a few words of the ticket's title in
+  lowercase with dashes.
 - Two agents never work on the same branch, and never on the same file at once. Before a
   ticket starts, the files every open PR changes are listed; a ticket that needs one of
   them waits or is re-scoped.

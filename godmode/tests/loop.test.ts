@@ -521,6 +521,32 @@ test('a dev agent gets its worktree, its branch and every open PR\'s files in it
   expect((await loop.tickets.list({})).find(ticket => ticket.id === id)?.branch).toBe('godmode/t-1-report-filters')
 })
 
+test('the branch follows the setup\'s pattern, and only a branch godmode made is its own to delete, with no prefix to tell (D80)', async ($, on) => {
+  const loop = await startLoop($, on, { shared: { branchPattern: '{KEY}-{slug}' } })
+  const id = await fileTicket(loop, 'Report filters for the monthly export')
+
+  await spawn($, 'godmode:dev', `Build ${id}.`)
+
+  const branch = `${id}-report-filters-for-the-monthly`
+  expect(loop.world.gitRuns).toContain(`git worktree add -b ${branch} ${WORKTREES}/${id} origin/main`)
+  expect(loop.spawned[0]?.prompt).toContain(`on branch ${branch}`)
+  // A teammate's branch in the same shape is not godmode's: deleting it asks first.
+  expect((await bash($, 'git branch -D T-9-teammate-work', 'agent-x')).deny).toContain('deleting a branch (T-9-teammate-work)')
+  expect((await bash($, `git branch -D ${branch}`, 'agent-x')).deny).toBeUndefined()
+  expect(loop.ran).toEqual([`Bash git branch -D ${branch}`])
+})
+
+test('a branch that already existed is used, but godmode does not record it as one it made (D80)', async ($, on) => {
+  const loop = await startLoop($, on, { shared: { branchPattern: '{KEY}-{slug}' } })
+  const id = await fileTicket(loop, 'Totals')
+  loop.world.branches.push(`${id}-totals`)
+
+  await spawn($, 'godmode:dev', `Build ${id}.`)
+
+  expect(loop.world.gitRuns).toContain(`git worktree add ${WORKTREES}/${id} ${id}-totals`)
+  expect((await bash($, `git branch -D ${id}-totals`, 'agent-x')).deny).toContain(`deleting a branch (${id}-totals)`)
+})
+
 test('a second dispatch on the same ticket reuses its worktree and leaves its own PR out of the held files', async ($, on) => {
   const loop = await startLoop($, on)
   const id = await fileTicket(loop, 'Export button')

@@ -18,11 +18,12 @@ import {
   withSuggestion,
 } from './change-setup'
 import { answerIssueLines, checkAnswer, savedAnswers } from './answers'
+import { branchPatternOfAnswers, exampleBranchOf } from './branch-pattern'
 import { answerFindings, auditBrief, auditNote, auditText } from './audit'
 import { indicatorOf } from './indicator'
 import { logLines, questionText } from './ui-text'
 import { jiraSetup, personalJiraQuestions } from './jira'
-import { liveFactsOf } from './live-facts'
+import { branchPatternFoundOf, liveFactsOf } from './live-facts'
 import { endUnfinishedSetup } from './off'
 import { openGodmodePane } from './pane'
 import { finalReviewOf, toNoteAnswers, NO_LIVE_FACTS, WORKING_KEYS, prefill, PROJECT_RULES_FILE, projectRulesText, ownRulesIn, suggestedReview, summaryLines, summaryText, workingAnswersOf } from './project-rules'
@@ -31,6 +32,7 @@ import {
   APPROVALS_QUESTION,
   ATTRIBUTION,
   AUTO_MERGE,
+  BRANCH_QUESTION,
   CARE_QUESTION,
   CI_QUESTION,
   commitWritesQuestion,
@@ -251,7 +253,8 @@ export const templateValues = (
     language: facts.stacks[0]?.language ?? text(answers.stack),
     packageManager: facts.stacks[0]?.packageManager,
     baseBranch: text(answers.baseBranch) ?? facts.git.baseBranch,
-    branchPrefix: text(answers.branchPrefix) ?? 'godmode/',
+    branchPattern: branchPatternOfAnswers(answers),
+    branchExample: exampleBranchOf(branchPatternOfAnswers(answers), answers.tracker === 'jira' ? text(answers.jiraProject) : undefined),
     gitHost: isGitHubHost(facts, answers) ? 'GitHub' : answers.gitHost === 'other' ? `${facts.git.remoteHost ?? 'another host'} (mapped by godmode later)` : 'local branches (no PRs; review runs on the branch)',
     tracker:
       answers.tracker === 'jira' ? 'Jira' : answers.tracker === 'other' ? (text(answers.trackerName) ?? 'another tracker') : 'markdown tickets kept by godmode',
@@ -442,7 +445,7 @@ const liveQuestionsOf = (live: LiveFacts, given: Readonly<Record<string, Answer>
 
 /** The question that asks each open key ("?") on the summary, in the order setup asks them. */
 const openQuestionsOf = (facts: ScanFacts, scope: SetupScope, open: readonly string[], extras: readonly Question[], isFirstRound: boolean, live: Readonly<Record<string, Question>> = {}): Question[] => {
-  const byKey: Record<string, Question> = { mergeApprovals: APPROVALS_QUESTION, qaMode: peopleQaQuestion(facts), attribution: ATTRIBUTION, ...live }
+  const byKey: Record<string, Question> = { mergeApprovals: APPROVALS_QUESTION, qaMode: peopleQaQuestion(facts), attribution: ATTRIBUTION, branchPattern: BRANCH_QUESTION, ...live }
   const asked = open.flatMap(key => byKey[key] ?? [])
   if (scope === 'personal') return [...asked.filter(question => question.half === 'personal'), ...extras.filter(question => question.half === 'personal')]
   return isFirstRound ? [...gapQuestions(facts), ...extras, STORAGE, TRACKER, ...asked] : asked
@@ -457,7 +460,7 @@ const changeGroups = (facts: ScanFacts, scope: SetupScope, live: Readonly<Record
     { label: 'Who or care', questions: isFull ? [WHO_QUESTION, CARE_QUESTION] : [CARE_QUESTION] },
     { label: 'Review and merging', questions: isFull ? [review, CI_QUESTION, AUTO_MERGE] : [AUTO_MERGE] },
     ...(isFull ? [{ label: 'QA', questions: [peopleQaQuestion(facts), QA_AGENT_QUESTION] }] : []),
-    { label: isFull ? 'Tickets and the rest' : 'Attribution and commits', questions: isFull ? [TRACKER, STORAGE, ATTRIBUTION, commits] : [ATTRIBUTION, commits] },
+    { label: isFull ? 'Tickets and the rest' : 'Attribution and commits', questions: isFull ? [TRACKER, STORAGE, BRANCH_QUESTION, ATTRIBUTION, commits] : [ATTRIBUTION, commits] },
   ]
 }
 
@@ -590,7 +593,7 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
  * has one (`"No attribution"` is false), else kept as given (a setting with no question).
  */
 const leftoverGiven = (facts: ScanFacts, extras: readonly Question[], known: Readonly<Record<string, Answer>>, person: Readonly<Record<string, Answer>>) => {
-  const questions = [WHO_QUESTION, CARE_QUESTION, reviewQuestion(), APPROVALS_QUESTION, CI_QUESTION, AUTO_MERGE, peopleQaQuestion(facts), QA_AGENT_QUESTION, TRACKER, STORAGE, ATTRIBUTION, commitWritesQuestion(), ...gapQuestions(facts), ...extras]
+  const questions = [WHO_QUESTION, CARE_QUESTION, reviewQuestion(), APPROVALS_QUESTION, CI_QUESTION, AUTO_MERGE, peopleQaQuestion(facts), QA_AGENT_QUESTION, TRACKER, STORAGE, BRANCH_QUESTION, ATTRIBUTION, commitWritesQuestion(), ...gapQuestions(facts), ...extras]
   const out: Record<string, Answer> = {}
   for (const [key, value] of Object.entries(known)) {
     if (key in person) continue
@@ -1126,7 +1129,8 @@ async function changeQuestionnaire($: EngineInterface, input: Record<string, unk
     await saveRun($, run => ({ ...run, change: { topics: [], dropped: [], answers: {}, isUpdate } }))
     return TICKETS_LINE
   }
-  const plan = changePlan(await factsOf($, project), topics, current, others.map(entry => entry.topic))
+  const facts = await factsOf($, project)
+  const plan = changePlan(facts, topics, current, others.map(entry => entry.topic))
   if (typeof plan === 'string') throw new SetupError(plan)
   if (plan.questions.length === 0) {
     if (!isOlderVersion(noteVersion, version)) return changeEndedUnsaved($, found, `this project's setup is up to date with godmode ${version}: nothing new to ask, and nothing changed.`)
@@ -1134,6 +1138,11 @@ async function changeQuestionnaire($: EngineInterface, input: Record<string, unk
     return `godmode ${version} asks nothing new since this project's setup (${noteVersion}). setup_finish records the setup as up to date with ${version}, once the person says yes.`
   }
   const suggestions = suggestionsOf(current)
+  // The branch names the project already uses come first, unless the note names a pattern of its own (D80).
+  if (plan.questions.some(question => question.key === 'branchPattern') && typeof current.branchPattern !== 'string') {
+    const found = await branchPatternFoundOf($, facts).catch(() => undefined)
+    if (found !== undefined) suggestions.branchPattern = { value: found.pattern, mark: 'suggested' }
+  }
   const given = { ...plan.given, ...answersIn(input.given, 'given') }
   const asked = await askAll($, project.root, plan.questions, given, question => withSuggestion(question, suggestions))
   const { notes, unasked } = asked

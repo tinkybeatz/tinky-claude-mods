@@ -34,7 +34,8 @@ setup removes the line that holds it rather than leaving it blank or writing "n/
 | `{{gates}}` | The quality gates, in order, as a numbered list of commands | `1. ruff check .` / `2. pytest` |
 | `{{testLocation}}` | Where tests live and how they are named | next to the code, `*.test.ts` |
 | `{{baseBranch}}` | The branch PRs merge into | `main` |
-| `{{branchPrefix}}` | The start of every ticket branch's name | `godmode/` |
+| `{{branchPattern}}` | How a ticket branch is named, with `{KEY}`, `{key}` and `{slug}` | `{KEY}-{slug}` |
+| `{{branchExample}}` | A ticket branch's name, as an example | `PROJ-123-short-description` |
 | `{{worktreeFolder}}` | Where ticket worktrees go | `../invoice-cli-worktrees` |
 | `{{mergeMethod}}` | How PRs land | squash |
 | `{{gitHost}}` | Where PRs live | GitHub; or local branches |

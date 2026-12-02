@@ -1,5 +1,6 @@
 import type { EngineInterface, ToolSpec } from 'claude-code'
 
+import { slugOf } from './branch-pattern'
 import { jiraBackend } from './jira'
 import { readNote, trackerDirOf } from './storage'
 import type { Answer } from './storage'
@@ -138,15 +139,7 @@ export const normaliseId = (raw: string) => {
 }
 
 /** The file name's middle part: the title in lowercase ASCII words, at most 40 characters. */
-export const slugOf = (title: string) =>
-  title
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+/, '')
-    .slice(0, 40)
-    .replace(/-+$/, '') || 'ticket'
+export { slugOf }
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim()
 

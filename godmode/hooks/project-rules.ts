@@ -1,4 +1,5 @@
 import type { ScanFacts } from '../types'
+import { branchPatternOfAnswers, exampleBranchOf } from './branch-pattern'
 import type { Answer } from './storage'
 
 /*
@@ -173,7 +174,12 @@ export type LiveFacts = {
   attribution?: boolean
   /** What the person's own standing rules say about godmode's loop (D79), read before the summary. */
   standing?: StandingRules
+  /** The branch pattern the project's commit hooks, docs or recent branches set (D80), and which of them. */
+  branchPattern?: { pattern: string; source: BranchSource }
 }
+
+/** Where a found branch pattern came from (D80). */
+export type BranchSource = 'scan: commit hook' | 'scan: docs' | 'scan: branches'
 
 /**
  * The person's own standing rules that touch godmode's loop (D79): the files read, the one that
@@ -187,7 +193,7 @@ export const NO_LIVE_FACTS: LiveFacts = { protection: { status: 'no-host' }, ci:
 // Pre-fill: what the scan and the two answers settle
 
 /** Where a value on the summary came from. */
-export type Source = 'saved' | 'scan' | 'scan: protection' | 'scan: CI' | 'scan: history' | 'scan: UI' | 'your rules' | 'alone' | 'with others' | 'careful' | 'not careful' | 'you' | 'default' | '?'
+export type Source = 'saved' | 'scan' | 'scan: protection' | 'scan: CI' | 'scan: history' | 'scan: UI' | BranchSource | 'your rules' | 'alone' | 'with others' | 'careful' | 'not careful' | 'you' | 'default' | '?'
 
 /**
  * The working answers the summary and the questions use, besides the note's own keys:
@@ -256,6 +262,9 @@ export const prefill = (facts: ScanFacts, live: LiveFacts, given: Readonly<Recor
   else ask('attribution')
   // Their rule holding commits for an explicit ask is asked here, so nothing clashes after setup (D79).
   if (live.standing?.commitGate !== undefined) ask('commitWrites')
+  // Branch names (D80): the project's own pattern when its hooks, docs or branches show one; asked when git holds none.
+  if (live.branchPattern !== undefined) set('branchPattern', live.branchPattern.pattern, live.branchPattern.source)
+  else if (facts.git.hasGit) ask('branchPattern')
   return { values, sources, open }
 }
 
@@ -355,6 +364,12 @@ const qaText = (answers: Readonly<Record<string, Answer>>) => {
   return `${people}${agent}`
 }
 
+/** A ticket branch's name, as an example (D80). */
+const exampleBranch = (answers: Readonly<Record<string, Answer>>) =>
+  exampleBranchOf(branchPatternOfAnswers(answers), answers.tracker === 'jira' ? textOf(answers.jiraProject) : undefined)
+
+const branchesText = (answers: Readonly<Record<string, Answer>>, isOpen: boolean) => (isOpen ? 'asked next' : `like ${exampleBranch(answers)}`)
+
 /** Commits, pushes and PRs in plain words (D79). */
 export const commitWritesWords = (value: Answer | undefined) =>
   value === 'ask' ? 'godmode asks you before each commit, push or PR' : value === undefined || value === '' ? 'agents commit, push and open draft PRs once you say go on a ticket' : 'agents commit, push and open draft PRs once you say go on a ticket (your yes, given here)'
@@ -380,6 +395,7 @@ export const summaryLines = (facts: ScanFacts, answers: Readonly<Record<string, 
     { area: 'Who', text: answers.who === 'others' ? 'with others' : answers.who === 'alone' ? 'alone' : 'not said', source: sourceOf(sources, ['who']) },
     { area: 'Commands', text: commandsText(facts, answers), source: sourceOf(sources, ['stack', 'testCommand', 'startCommand'], 'scan') },
     { area: 'Git', text: `branches off ${base} · ${prs}`, source: sourceOf(sources, ['gitHost'], 'scan') },
+    { area: 'Branches', text: branchesText(answers, isOpen('branchPattern')), source: sourceOf(sources, ['branchPattern'], 'default') },
     { area: 'Review', text: finalReviewWords(toNoteAnswers({ ...answers, mergeApprovals: answers.mergeApprovals ?? 0 })), source: sourceOf(sources, ['finalReview']) },
     { area: 'Merging', text: merging, source: sourceOf(sources, ['mergeApprovals', 'mergeCi', 'mergeUpToDate', 'qaMode']) },
     { area: '', text: auto, source: sourceOf(sources, ['autoMerge']) },
@@ -394,7 +410,7 @@ export const summaryLines = (facts: ScanFacts, answers: Readonly<Record<string, 
       source: 'scan',
     },
   ]
-  if (answers.storage !== undefined || isOpen('storage')) lines.splice(8, 0, { area: 'Storage', text: answers.storage === undefined ? 'asked next' : String(answers.storage), source: sourceOf(sources, ['storage']) })
+  if (answers.storage !== undefined || isOpen('storage')) lines.splice(lines.findIndex(line => line.area === 'Risky'), 0, { area: 'Storage', text: answers.storage === undefined ? 'asked next' : String(answers.storage), source: sourceOf(sources, ['storage']) })
   return lines
 }
 
@@ -461,6 +477,7 @@ export const projectRulesText = (answers: Readonly<Record<string, Answer>>, file
     '## Git and PRs',
     '',
     `- Branches start from \`${textOf(answers.baseBranch) ?? 'the default branch'}\`.`,
+    `- A ticket's branch is named \`${branchPatternOfAnswers(answers)}\`, like \`${exampleBranch(answers)}\`: {KEY} is the ticket key as filed, {key} the same in lowercase, {slug} a few words of its title.`,
     `- PR descriptions follow ${files.prTemplate ?? 'the PR template'}; branches, commits and PRs follow ${files.gitWorkflow ?? `${files.conventionsDir}/git-workflow.md`}.`,
     `- ${isTrue(answers.attribution) ? 'Commits and PRs may carry AI attribution.' : 'Commits and PRs carry no AI attribution.'}`,
     '',

@@ -2,7 +2,7 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { DispatchedAgent, GodmodeMode, PaneRow, PaneTicket, PendingReview, SetupRun, TryRun, Unlock } from '../types'
-import { worktreePathOf } from './loop'
+import { isMadeBranch, readMadeBranches, worktreePathOf } from './loop'
 import { closeGodmodePane } from './pane'
 import { PROJECT_RULES_FILE } from './project-rules'
 import { isInside, normalisePath, settingsOf } from './rules'
@@ -167,9 +167,11 @@ export async function resetPlan($: EngineInterface, project: Project, isTrying: 
   const records: unknown = await $.store.get(TRY_RECORDS_KEY).catch(() => undefined)
   const tryRecords = Array.isArray(records) ? records.filter(record => isProjectTry(record, worktreeFolder)).length : 0
   const listing = await $.process.run(['git', 'worktree', 'list', '--porcelain'], { cwd: project.root }).catch(() => undefined)
+  // Only a branch godmode made, in its own worktree folder (D80): never one the person or the team made.
+  const made = await readMadeBranches($, project)
   const worktrees: GodmodeWorktree[] = []
   for (const tree of worktreesIn(listing?.exitCode === 0 ? listing.stdout : '')) {
-    if (!isInside(tree.path, worktreeFolder) || normalisePath(tree.path) === normalisePath(project.root) || !tree.branch.startsWith(settings.branchPrefix)) continue
+    if (!isInside(tree.path, worktreeFolder) || normalisePath(tree.path) === normalisePath(project.root) || !isMadeBranch(made, settings.branchPattern, tree.branch)) continue
     const work = await workIn($, tree.path)
     worktrees.push(work === undefined ? tree : { ...tree, work })
   }

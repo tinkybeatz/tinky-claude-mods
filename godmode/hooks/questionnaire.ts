@@ -312,6 +312,23 @@ export const ATTRIBUTION: Question = {
   half: 'personal',
 }
 
+/**
+ * How godmode names a ticket's branch (D80), asked when the project's commit hooks, docs and
+ * recent branches show no pattern, and on a change. Typed text is a pattern or an example.
+ */
+export const BRANCH_QUESTION: Question = {
+  key: 'branchPattern',
+  header: 'Branches',
+  question:
+    'How should godmode name a ticket\'s branch? Pick one, or type yours under Other: a pattern such as {KEY}-{slug} ({KEY} is the ticket key as filed, {key} the same in lowercase, {slug} a few words of its title), or an example such as PROJ-123-short-description.',
+  choices: [
+    { label: 'PROJ-123-short-description', value: '{KEY}-{slug}' },
+    { label: 'godmode/proj-123-short-description', value: 'godmode/{key}-{slug}' },
+  ],
+  half: 'shared',
+  freeText: text => ({ branchPattern: text.trim() }),
+}
+
 export const INDICATOR: Question = {
   key: 'indicator',
   header: 'Indicator',

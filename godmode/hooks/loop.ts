@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { AgentSpawnInput, EngineInterface, ToolCallInput, ToolCallResult, ToolSpec } from 'claude-code'
 
 import type { DispatchedAgent, GodmodeMode, IndicatorStyle, PendingReview, Unlock } from '../types'
+import { branchNameOf, legacyPrefixOf } from './branch-pattern'
 import { chooseHost, HostError, hostFor, prNumberOf } from './host'
 import type { GitHost, HostKind, PullRequest } from './host'
 import {
@@ -36,7 +37,7 @@ import { commitWritesLine, qaSignalsOf } from './role'
 import { readNote } from './storage'
 import type { Answer, NoteLookup, Project } from './storage'
 import { indicatorOf } from './indicator'
-import { backendFor, normaliseId, openTicketsOf, slugOf, TICKET_STATUSES, TicketError, trackerOf } from './tickets'
+import { backendFor, normaliseId, openTicketsOf, TICKET_STATUSES, TicketError, trackerOf } from './tickets'
 import type { MoveCheck, QaResult, TicketBackend, TicketChange, TicketHeader } from './tickets'
 
 /*
@@ -1257,9 +1258,9 @@ async function pushedState($: EngineInterface, context: LoopContext, branch: str
   return `godmode could not read whether ${branch} is on origin`
 }
 
-/** A branch godmode made: its ticket branch prefix, and no open PR on it from someone else. */
+/** A branch godmode made (D80): one it recorded making, and no open PR on it from someone else. */
 async function isOwnBranch($: EngineInterface, cache: LoopCache, context: LoopContext, branch: string) {
-  if (!targetKey(branch).startsWith(context.settings.branchPrefix.toLowerCase())) return false
+  if (!isMadeBranch(await readMadeBranches($, context.project), context.settings.branchPattern, branch)) return false
   const pr = (await openPullRequests($, cache, context).catch(() => [])).find(candidate => targetKey(candidate.branch) === targetKey(branch))
   if (pr === undefined) return true
   return (await prOwnerOf($, cache, context, pr.ref)).kind === 'mine'
@@ -1452,6 +1453,38 @@ export type SpawnPlan = { deny: string } | { deny?: undefined; input: AgentSpawn
 const parentOf = (path: string) => normalisePath(path).replace(/\/[^/]*$/, '') || '/'
 const baseNameOf = (path: string) => normalisePath(path).split('/').at(-1) ?? 'repo'
 
+// ---------------------------------------------------------------------------
+// The branches godmode made (D80)
+
+/** How many made branches the record keeps; the oldest drop off first. */
+const MADE_BRANCHES_LIMIT = 500
+
+const madeBranchesKey = (project: Project) => `madeBranches:${project.id}`
+
+/** The branches godmode made in this project, oldest first: its own to delete, and to wipe on a reset. */
+export async function readMadeBranches($: EngineInterface, project: Project): Promise<string[]> {
+  const value: unknown = await $.store.get(madeBranchesKey(project)).catch(() => undefined)
+  return Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : []
+}
+
+/** Notes a branch godmode just made. */
+async function recordMadeBranch($: EngineInterface, project: Project, branch: string) {
+  const known = (await readMadeBranches($, project)).filter(name => name !== branch)
+  await $.store.set(madeBranchesKey(project), [...known, branch].slice(-MADE_BRANCHES_LIMIT)).catch(() => undefined)
+}
+
+/**
+ * Whether godmode made a branch: it recorded making it, or, for a branch made before the record
+ * (D80), the branch starts with the pattern's fixed folder (`godmode/`). A pattern that starts
+ * with the ticket key names nobody's branch by its shape alone.
+ */
+export const isMadeBranch = (made: readonly string[], pattern: string, branch: string) => {
+  const name = targetKey(branch)
+  if (made.some(known => targetKey(known) === name)) return true
+  const prefix = legacyPrefixOf(pattern).toLowerCase()
+  return prefix !== '' && name.startsWith(prefix)
+}
+
 /** A ticket's worktree: under the `worktreeFolder` setting, else beside the repo in `<repo>-worktrees/`. */
 export const worktreePathOf = (project: Project, settings: LoopSettings, ticket: string) => {
   const folder =
@@ -1475,7 +1508,10 @@ async function ensureWorktree($: EngineInterface, project: Project, settings: Lo
   }
   const args = hasBranch ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, base ?? 'HEAD']
   const made = await git(args)
-  if (made.exitCode === 0) return undefined
+  if (made.exitCode === 0) {
+    if (!hasBranch) await recordMadeBranch($, project, branch)
+    return undefined
+  }
   return `godmode could not make the ticket's worktree (\`git ${args.join(' ')}\`: ${firstLine(made.stderr || made.stdout, 300)}). The dev agent did not start; fix that, then dispatch again.`
 }
 
@@ -1549,7 +1585,7 @@ async function planDevSpawn($: EngineInterface, cache: LoopCache, context: LoopC
   }
   const pastLimit = await fixRoundRefusal($, context, ticket)
   if (pastLimit !== undefined) return { deny: pastLimit }
-  const branch = ticket.branch ?? `${settings.branchPrefix}${ticket.id.toLowerCase()}-${slugOf(ticket.title)}`
+  const branch = ticket.branch ?? branchNameOf(settings.branchPattern, ticket)
   const worktree = worktreePathOf(project, settings, ticket.id)
   const refusal = await ensureWorktree($, project, settings, worktree, branch)
   if (refusal !== undefined) return { deny: refusal }

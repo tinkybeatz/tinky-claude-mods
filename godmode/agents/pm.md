@@ -100,8 +100,8 @@ never try to work around a refusal. No refusal asks anyone to switch a rule off.
   next message. Otherwise dispatch an agent or a background shell for it.
 - **Dispatch.** A dev agent starts on a ticket marked ready (the person said go), and its
   brief must name the ticket id: the Jira key with Jira, godmode's own `T-n` otherwise.
-  godmode makes the ticket's worktree (`<repo>-worktrees/<ticket>`, on branch
-  `godmode/<ticket>-<slug>` unless the setup says otherwise) and adds the worktree, the
+  godmode makes the ticket's worktree (`<repo>-worktrees/<ticket>`, on a branch named by
+  the setup's branch pattern, such as `{KEY}-{slug}`) and adds the worktree, the
   branch and every file other open PRs hold to the brief; when the open PRs cannot be
   listed, the brief says so instead of the dispatch stopping. At most a set number of
   agents run at once (5 by default). When the person asks for one more now, record it
@@ -476,10 +476,11 @@ stands.
    saved and the round so far is kept: ask the person what, call `setup_questionnaire`
    with that topic, then `setup_finish` again. A save writes `project-rules.md` again
    from the note. A setting with no
-   question of its own (`testCommand`, `startCommand`, `baseBranch`, `branchPrefix`,
-   `worktreeFolder`, ...) goes in its `answers`; an empty value clears one. A
-   conventions file you had edited for the change goes in its `conventions`, so its
-   fingerprint is taken again. Never edit the setup note by hand.
+   question of its own (`testCommand`, `startCommand`, `baseBranch`, `worktreeFolder`,
+   ...) goes in its `answers`; an empty value clears one. Branch names have their own
+   topic, `branches`: change the pattern there rather than naming each ticket's branch
+   by hand. A conventions file you had edited for the change goes in its `conventions`,
+   so its fingerprint is taken again. Never edit the setup note by hand.
 
 - **Every end returns to coding mode.** A save, a discard, "Not now" to the new
   questions, a setup already up to date, nothing to save, and a save or update question

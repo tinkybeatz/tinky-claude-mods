@@ -69,7 +69,7 @@ test('a saved note is repaired where safe and flagged where not, each with the t
 
   expect(answers).toEqual({ jiraProject: 'PROD', jiraCloudId: 'acme.atlassian.net', qaApprovers: '', tracker: 'jira' })
   expect(repairs.map(repair => repair.key)).toEqual(['jiraProject', 'jiraCloudId'])
-  expect(issues).toEqual([{ key: 'branchPrefix', value: 'my prefix', problem: expect.stringContaining('git refuses spaces'), topic: undefined, half: 'shared' }])
+  expect(issues).toEqual([{ key: 'branchPrefix', value: 'my prefix', problem: expect.stringContaining('git refuses spaces'), topic: 'branches', half: 'shared' }])
   const lines = answerIssueLines(repairs, issues)
   expect(lines[0]).toContain('reads the setup\'s jiraProject')
   expect(lines[0]).toContain('as "PROD"')
