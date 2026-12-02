@@ -27,8 +27,9 @@ import type { LoopCache } from './loop'
 import { changedConventions, godmodeVersionOf, projectOf, readNote } from './storage'
 import type { NoteLookup, Project } from './storage'
 import { codeReviewBlock, qaCheckBlock } from './qa-check'
-import { fableOutcome, isPmModel, PM_FALLBACK_MODEL, PM_MODEL, pmReminder, pmRoleOf, qaModeLine } from './role'
+import { commitWritesLine, fableOutcome, isPmModel, PM_FALLBACK_MODEL, PM_MODEL, pmReminder, pmRoleOf, qaModeLine, reviewLine } from './role'
 import { godmodeReport, resumeOf, updateLineOf } from './report'
+import { settingsOf } from './rules'
 import { auditNotice } from './audit'
 import { PROJECT_RULES_FILE } from './project-rules'
 import { beginChangeSetup, beginSetup, leaveChangeSetup, offerGitInit, runAudit, serveSetupTool, SETUP_TOOLS, setupEditRefusal, takeSetupReport } from './setup'
@@ -99,7 +100,9 @@ const switchOnPlan = async ($: EngineInterface, project: Project): Promise<Switc
   const rulesLine = rulesEdited ? `${PROJECT_RULES_FILE} was edited by hand since it was saved: godmode follows the saved setup until the PM carries the edit into it with your yes.` : undefined
   const line = [updateLineOf(shared.godmodeVersion, current), ...flagged, rulesLine].filter(part => part !== undefined).join('\n') || undefined
   if (found.personal === undefined) return { mode: 'setup', setupScope: 'personal', recheck, line }
-  return { mode: 'coding', setupScope: 'full', recheck, line, indicatorStyle: found.personal.answers.indicator, qaLine: qaModeLine(shared.answers) }
+  const settings = settingsOf({ ...shared.answers, ...found.personal.answers })
+  const qaLine = [qaModeLine(shared.answers), reviewLine(settings.finalReview), commitWritesLine(settings.commitWrites)].filter(part => part !== undefined).join('\n')
+  return { mode: 'coding', setupScope: 'full', recheck, line, indicatorStyle: found.personal.answers.indicator, qaLine }
 }
 
 /**

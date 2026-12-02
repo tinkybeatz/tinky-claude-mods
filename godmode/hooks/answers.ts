@@ -1,4 +1,4 @@
-import { CARE, conditionIdsIn, WHO } from './project-rules'
+import { CARE, COMMIT_WRITES, conditionIdsIn, FINAL_REVIEWS, WHO } from './project-rules'
 import { QA_MODES, QA_SIGNALS } from './role'
 import type { Answer } from './storage'
 
@@ -222,6 +222,16 @@ export const ANSWER_RULES: Readonly<Record<string, Rule>> = {
     [/\b(not|just do|no need|don'?t ask)\b/i, 'not-careful'],
     [/\b(careful|ask)\b/i, 'careful'],
   ]),
+  finalReview: worded('review', FINAL_REVIEWS, [
+    [/\b(person|people|human|colleague|teammate|someone)\b/i, 'person'],
+    [/\b(godmode|agent|bot|reviewer)\b/i, 'godmode'],
+    [/\b(no|none|nobody|no one)\b/i, 'none'],
+  ]),
+  commitWrites: worded('commits', COMMIT_WRITES, [
+    [/\b(ask|each time|every time|no)\b/i, 'ask'],
+    [/\b(yes|go|allow)\b/i, 'on-go'],
+  ]),
+  commitWritesSince: plain('commits'),
   mergeConditions: conditions,
   mergeApprovals: countOrNone('merging'),
   mergeCi: flag('merging'),

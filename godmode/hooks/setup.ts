@@ -25,14 +25,15 @@ import { jiraSetup, personalJiraQuestions } from './jira'
 import { liveFactsOf } from './live-facts'
 import { endUnfinishedSetup } from './off'
 import { openGodmodePane } from './pane'
-import { toNoteAnswers, NO_LIVE_FACTS, WORKING_KEYS, prefill, PROJECT_RULES_FILE, projectRulesText, ownRulesIn, summaryLines, summaryText, workingAnswersOf } from './project-rules'
-import type { AreaFiles, Source } from './project-rules'
+import { finalReviewOf, toNoteAnswers, NO_LIVE_FACTS, WORKING_KEYS, prefill, PROJECT_RULES_FILE, projectRulesText, ownRulesIn, suggestedReview, summaryLines, summaryText, workingAnswersOf } from './project-rules'
+import type { AreaFiles, LiveFacts, Source } from './project-rules'
 import {
   APPROVALS_QUESTION,
   ATTRIBUTION,
   AUTO_MERGE,
   CARE_QUESTION,
   CI_QUESTION,
+  commitWritesQuestion,
   extraQuestion,
   gapQuestions,
   isGitHubHost,
@@ -46,6 +47,7 @@ import {
   QA_KEYS,
   questionsFor,
   resolveAnswer,
+  reviewQuestion,
   STORAGE,
   TRACKER,
   UNRECORDED_KEYS,
@@ -53,8 +55,9 @@ import {
   withBoardStatuses,
 } from './questionnaire'
 import type { ExtraQuestion, Question } from './questionnaire'
-import { qaModeLine, qaModeOf } from './role'
+import { qaModeLine, qaModeOf, reviewLine } from './role'
 import { COMMAND_KEYS, commandKey, presetFoldersFor, scanProject } from './scan'
+import { standingRulesOf } from './standing-rules'
 import { trackerKindOf } from './tickets'
 import { verifyAnswer, verifyAnswers } from './verify'
 import {
@@ -426,22 +429,35 @@ function logSummary($: EngineInterface, facts: ScanFacts, working: Readonly<Reco
   logLines($, [heading, ...summaryText(summaryLines(facts, working, sources, areaFilesOf(facts, working)))].join('\n'))
 }
 
+/**
+ * The questions setup builds from the live facts (D79): who gives the last review, its suggestion
+ * first and how many approvals settled by branch protection when it says; and whether godmode's
+ * agents commit once the person says go, naming the rule of theirs that holds commits.
+ */
+const liveQuestionsOf = (live: LiveFacts, given: Readonly<Record<string, Answer>>): Record<string, Question> => {
+  const required = live.protection.status === 'read' ? live.protection.rules.approvals : undefined
+  const review = withSuggestion(reviewQuestion(required), { finalReview: { value: suggestedReview(live, given).value, mark: 'suggested' } })
+  return { finalReview: review, commitWrites: commitWritesQuestion(live.standing?.commitGate) }
+}
+
 /** The question that asks each open key ("?") on the summary, in the order setup asks them. */
-const openQuestionsOf = (facts: ScanFacts, scope: SetupScope, open: readonly string[], extras: readonly Question[], isFirstRound: boolean): Question[] => {
-  const byKey: Record<string, Question> = { mergeApprovals: APPROVALS_QUESTION, qaMode: peopleQaQuestion(facts), attribution: ATTRIBUTION }
+const openQuestionsOf = (facts: ScanFacts, scope: SetupScope, open: readonly string[], extras: readonly Question[], isFirstRound: boolean, live: Readonly<Record<string, Question>> = {}): Question[] => {
+  const byKey: Record<string, Question> = { mergeApprovals: APPROVALS_QUESTION, qaMode: peopleQaQuestion(facts), attribution: ATTRIBUTION, ...live }
   const asked = open.flatMap(key => byKey[key] ?? [])
   if (scope === 'personal') return [...asked.filter(question => question.half === 'personal'), ...extras.filter(question => question.half === 'personal')]
   return isFirstRound ? [...gapQuestions(facts), ...extras, STORAGE, TRACKER, ...asked] : asked
 }
 
 /** The questions behind each part of the summary the person can change (D78); labels hold no comma, as a multi-select joins them with commas. */
-const changeGroups = (facts: ScanFacts, scope: SetupScope): { label: string; questions: Question[] }[] => {
+const changeGroups = (facts: ScanFacts, scope: SetupScope, live: Readonly<Record<string, Question>> = {}): { label: string; questions: Question[] }[] => {
   const isFull = scope === 'full'
+  const review = live.finalReview ?? reviewQuestion()
+  const commits = live.commitWrites ?? commitWritesQuestion()
   return [
     { label: 'Who or care', questions: isFull ? [WHO_QUESTION, CARE_QUESTION] : [CARE_QUESTION] },
-    { label: 'Merging', questions: isFull ? [APPROVALS_QUESTION, CI_QUESTION, AUTO_MERGE] : [AUTO_MERGE] },
+    { label: 'Review and merging', questions: isFull ? [review, CI_QUESTION, AUTO_MERGE] : [AUTO_MERGE] },
     ...(isFull ? [{ label: 'QA', questions: [peopleQaQuestion(facts), QA_AGENT_QUESTION] }] : []),
-    { label: isFull ? 'Tickets and the rest' : 'Attribution', questions: isFull ? [TRACKER, STORAGE, ATTRIBUTION] : [ATTRIBUTION] },
+    { label: isFull ? 'Tickets and the rest' : 'Attribution and commits', questions: isFull ? [TRACKER, STORAGE, ATTRIBUTION, commits] : [ATTRIBUTION, commits] },
   ]
 }
 
@@ -516,12 +532,13 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
     return { working: { ...team, ...pre.values, ...person }, sources, open: pre.open.filter(key => !(key in person)) }
   }
   let state = settle()
+  const liveQuestions = liveQuestionsOf(live, { ...team, ...person })
   logSummary($, facts, state.working, state.sources, 'godmode found this, and your two answers pre-fill the rest. Each "?" is asked next:')
-  await ask(openQuestionsOf(facts, scope, state.open, extras, true), known)
+  await ask(openQuestionsOf(facts, scope, state.open, extras, true, liveQuestions), known)
   // An answer given for an item the scan settled wins over the scan, read through its own question.
   Object.assign(person, leftoverGiven(facts, extras, known, person))
   state = settle()
-  const groups = changeGroups(facts, scope)
+  const groups = changeGroups(facts, scope, liveQuestions)
   for (let round = 0; given.confirmed !== true && given.confirmed !== 'yes'; round += 1) {
     if (round >= CHANGE_ROUNDS) {
       notes.push('The summary was changed several times; the last version is saved, and `/godmode setup` changes it later.')
@@ -552,13 +569,17 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
     const suggestions = suggestionsOf(state.working)
     const asked = groups.filter(group => answer.picked.includes(group.label)).flatMap(group => group.questions)
     // A part asked again leaves nothing of its earlier branch: the QA follow-ups, or whose approvals counted.
-    const dropped = asked.flatMap(question => (question.key === 'qaMode' ? QA_KEYS.filter(key => key !== 'qaAgent') : question.key === 'mergeApprovals' ? ['mergeApprovals', 'humanReviewers'] : [question.key]))
+    const dropped = asked.flatMap(question =>
+      question.key === 'qaMode' ? QA_KEYS.filter(key => key !== 'qaAgent') : question.key === 'mergeApprovals' ? ['mergeApprovals', 'humanReviewers'] : question.key === 'finalReview' ? ['finalReview', 'mergeApprovals', 'humanReviewers'] : [question.key],
+    )
     for (const key of dropped) delete person[key]
     await ask(asked, {}, question => withSuggestion(question, suggestions))
     state = settle()
-    await ask(openQuestionsOf(facts, scope, state.open, extras, false), person)
+    await ask(openQuestionsOf(facts, scope, state.open, extras, false, liveQuestions), person)
     state = settle()
   }
+  // The person's yes to commits once they say go is dated, so the loop can quote when they gave it (D79).
+  if (typeof state.working.commitWrites === 'string') state.working.commitWritesSince = new Date(await $.clock.now()).toISOString().slice(0, 10)
   const composed = toNoteAnswers(state.working)
   const answers = scope === 'personal' ? Object.fromEntries(Object.entries(composed).filter(([key]) => isPersonalKey(key))) : composed
   return { answers, notes }
@@ -569,7 +590,7 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
  * has one (`"No attribution"` is false), else kept as given (a setting with no question).
  */
 const leftoverGiven = (facts: ScanFacts, extras: readonly Question[], known: Readonly<Record<string, Answer>>, person: Readonly<Record<string, Answer>>) => {
-  const questions = [WHO_QUESTION, CARE_QUESTION, APPROVALS_QUESTION, CI_QUESTION, AUTO_MERGE, peopleQaQuestion(facts), QA_AGENT_QUESTION, TRACKER, STORAGE, ATTRIBUTION, ...gapQuestions(facts), ...extras]
+  const questions = [WHO_QUESTION, CARE_QUESTION, reviewQuestion(), APPROVALS_QUESTION, CI_QUESTION, AUTO_MERGE, peopleQaQuestion(facts), QA_AGENT_QUESTION, TRACKER, STORAGE, ATTRIBUTION, commitWritesQuestion(), ...gapQuestions(facts), ...extras]
   const out: Record<string, Answer> = {}
   for (const [key, value] of Object.entries(known)) {
     if (key in person) continue
@@ -649,6 +670,8 @@ export async function setupScan($: EngineInterface) {
       folder: `${$.plugin.root}/templates`,
     },
     questionnaire: questionsFor(facts, scope).map(question => question.key),
+    // The person's own standing rules (D79): the questionnaire settles or asks each that touches the loop, so none is a clash to report.
+    yourRules: await standingRulesOf($, project.root).catch(() => undefined),
     teamNote: found?.status === 'found' ? { answers: found.shared.answers, conventions: found.shared.conventions.map(file => file.path) } : undefined,
   }
   return `godmode setup scan of ${project.root}. Read the existing conventions files it lists before judging them.\n${JSON.stringify(report, null, 2)}`
@@ -956,6 +979,7 @@ export async function setupFinish($: EngineInterface, input: Record<string, unkn
     savedLine('Saved for the team', saved.shared.answers),
     savedLine('Saved for you', saved.personal?.answers ?? {}),
     qaModeLine(saved.shared.answers),
+    reviewLine(finalReviewOf(saved.shared.answers)),
     ...warnings,
     'godmode is now in coding mode, and you are the PM.',
   ].join('\n')
@@ -1161,9 +1185,11 @@ async function changeQuestionnaire($: EngineInterface, input: Record<string, unk
  */
 const changedAnswers = (current: Readonly<Record<string, Answer>>, topics: readonly string[], round: Readonly<Record<string, Answer>>) => {
   const migrated = topics.includes('start') ? migratedAnswers(current) : {}
-  const isWorking = Object.keys(round).some(key => WORKING_KEYS.includes(key) || key === 'qaMode')
+  const isWorking = Object.keys(round).some(key => WORKING_KEYS.includes(key) || key === 'qaMode' || key === 'finalReview')
   if (!isWorking) return { ...migrated, ...round }
-  return toNoteAnswers({ ...workingAnswersOf(current), ...migrated, ...round })
+  // A last review that is no longer a person's takes the approvals condition with it, unless the round set a count (D79).
+  const reviewed: Record<string, Answer> = typeof round.finalReview === 'string' && round.finalReview !== 'person' && !('mergeApprovals' in round) ? { mergeApprovals: 0 } : {}
+  return toNoteAnswers({ ...workingAnswersOf(current), ...migrated, ...round, ...reviewed })
 }
 
 /** What the PM is told for the `tickets` topic: ticket_rules asks the person and saves on their yes. */

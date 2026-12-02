@@ -7,7 +7,7 @@ import { COMMAND_KEYS, commandKey, scanProject } from './scan'
 import { fingerprintOf, godmodeVersionOf, notePath } from './storage'
 import type { Answer, NoteLookup, Project } from './storage'
 import { PROJECT_RULES_FILE } from './project-rules'
-import { TICKET_RULES_FILE, TICKET_RULES_KEY } from './ticket-rules'
+import { NO_TICKET_RULES, TICKET_RULES_FILE, TICKET_RULES_KEY } from './ticket-rules'
 import { verifyAnswers } from './verify'
 
 /*
@@ -106,7 +106,8 @@ export async function auditNote($: EngineInterface, project: Project, found: Fou
   issues.push(...conventions.issues)
   if (answers.tracker === 'jira') {
     const rules = typeof answers[TICKET_RULES_KEY] === 'string' ? String(answers[TICKET_RULES_KEY]) : undefined
-    const isThere = rules !== undefined && (await $.fs.exists(rules.startsWith('/') ? rules : `${project.root}/${rules}`).catch(() => false))
+    // `none`: the person chose to file with no rules (D79), so there is no file to find.
+    const isThere = rules === NO_TICKET_RULES || (rules !== undefined && (await $.fs.exists(rules.startsWith('/') ? rules : `${project.root}/${rules}`).catch(() => false)))
     if (!isThere) issues.push({ what: `${TICKET_RULES_FILE} is missing for this Jira project`, fix: 'learn the ticket rules: setup_questionnaire with `change: ["tickets"]`, then ticket_rules' })
   }
   const folder = typeof answers.worktreeFolder === 'string' ? answers.worktreeFolder : undefined

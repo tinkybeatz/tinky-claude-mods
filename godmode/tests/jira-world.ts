@@ -67,7 +67,7 @@ export type FakeJira = {
   /** The project's issue types, as the metadata tools list them. */
   issueTypes?: string[]
   /** Each issue type's fields, as `getJiraIssueTypeMetaWithFields` answers them. */
-  fieldsMeta?: Record<string, { fieldId: string; name: string; required: boolean }[]>
+  fieldsMeta?: Record<string, { fieldId: string; name: string; required: boolean; defaultValue?: unknown }[]>
   /** Search rows as `{ issues: { nodes, pageInfo } }`, the "Atlassian MCP" server's shape. */
   isNodes?: boolean
   /** A search the session finds too large: answered with the saved-file notice, not the result. */
@@ -327,7 +327,7 @@ const answer = (jira: FakeJira, tool: string, args: Record<string, unknown>): un
   if (tool === 'getJiraIssueTypeMetaWithFields') {
     const name = (jira.issueTypes ?? ['Task', 'Bug', 'Story'])[Number(args.issueTypeId) - 10_000] ?? ''
     const fields = (jira.fieldsMeta?.[name] ?? []).filter(field => args.requiredFieldsOnly !== true || field.required)
-    return { fields: fields.map(field => ({ ...field, hasDefaultValue: false })) }
+    return { fields: fields.map(field => ({ ...field, hasDefaultValue: field.defaultValue !== undefined })) }
   }
   if (tool === 'createJiraIssue') {
     const number = jira.issues.size + 1

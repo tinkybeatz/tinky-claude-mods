@@ -10,11 +10,12 @@ import type { Answer, Project, StorageMode } from './storage'
 import { logLines, questionText } from './ui-text'
 
 /*
- * The ticket-filing rules (D74, D76): the decisions godmode makes every time it files a Jira
- * ticket, as a fixed checklist, answered from the person's own latest tickets first and the
- * team's only where theirs do not settle an item, and kept as a plain conventions file,
- * `ticket-filing.md`, under the same headings. An item no ticket settles is "?" and asked,
- * never guessed. The `ticket_rules` tool asks the person and saves only on their yes. Every
+ * The ticket-filing rules (D74, D76, D79): the decisions godmode makes every time it files a
+ * Jira ticket, as a fixed checklist kept as a plain conventions file, `ticket-filing.md`,
+ * under the same headings. The project's written rules come first (the repo's and Jira's),
+ * then the pattern in the team's latest tickets, then the person's answer, godmode's basic
+ * template offered first. An item nothing settles is "?" and asked, never guessed. The
+ * `ticket_rules` tool shows the person a short summary and saves only on their yes. Every
  * helper that takes `$` is a function declaration.
  */
 
@@ -127,10 +128,10 @@ export const ticketRowOf = (issue: unknown, names: ReadonlyMap<string, string>):
 
 /** The kinds of work godmode files, and the issue type names that usually mean each. */
 const KINDS = [
-  { key: 'bug', label: 'Bug', pattern: /bug|defect|incident/i },
-  { key: 'feature', label: 'Feature or change', pattern: /story|feature|improvement|enhancement|change/i },
-  { key: 'chore', label: 'Chore or maintenance', pattern: /task|chore|maintenance|tech.?debt/i },
-  { key: 'piece', label: 'Piece of a bigger item', pattern: /sub-?task/i },
+  { key: 'bug', label: 'Bug', plural: 'Bugs', usual: 'Bug', pattern: /bug|defect|incident/i },
+  { key: 'feature', label: 'Feature or change', plural: 'Features and changes', usual: 'Story', pattern: /story|feature|improvement|enhancement|change/i },
+  { key: 'chore', label: 'Chore or maintenance', plural: 'Chores', usual: 'Task', pattern: /task|chore|maintenance|tech.?debt/i },
+  { key: 'piece', label: 'Piece of a bigger item', plural: 'Pieces of a bigger item', usual: 'Sub-task', pattern: /sub-?task/i },
 ] as const
 
 type Kind = (typeof KINDS)[number]['key']
@@ -141,22 +142,15 @@ const kindOf = (row: Pick<TicketRow, 'type' | 'isSubtask'>): Kind | undefined =>
   return KINDS.find(kind => kind.key !== 'piece' && kind.pattern.test(row.type))?.key
 }
 
-/** One checklist line: its heading, the item, the answer ("?" when nothing settles it), its source, and the question that asks it. */
-export type ChecklistItem = { heading: string; item: string; answer: string; source?: string; question?: string }
+/**
+ * One checklist line: its heading, the item, the answer ("?" when nothing settles it), its
+ * source, the question that asks it, and `brief`, the same answer as a phrase for the short
+ * summary the person confirms.
+ */
+export type ChecklistItem = { heading: string; item: string; answer: string; source?: string; question?: string; brief?: string }
 
-/** Where an answer came from: the person's own tickets, or the team's when theirs do not settle it. */
-type Evidence = { rows: TicketRow[]; source: 'yours' | 'team' }
-
-const sourceOf = (evidence: Evidence, count: number) =>
-  evidence.source === 'yours' ? `from ${count} of your tickets` : `from ${count} of the team's tickets; none of yours settle it`
-
-/** The rows that settle an item: the person's own when any match, else the team's. */
-const evidenceFor = (own: readonly TicketRow[], team: readonly TicketRow[], match: (row: TicketRow) => boolean): Evidence | undefined => {
-  const mine = own.filter(match)
-  if (mine.length > 0) return { rows: mine, source: 'yours' }
-  const theirs = team.filter(match)
-  return theirs.length > 0 ? { rows: theirs, source: 'team' } : undefined
-}
+/** Where an answer came from: the project's latest tickets, whoever filed them (D79). */
+const sourceOf = (count: number) => `from ${count} ticket${count === 1 ? '' : 's'}`
 
 type Count = { value: string; count: number }
 
@@ -180,7 +174,7 @@ const placementOf = (sprints: readonly Sprint[]) => {
   return sprints.length > 0 ? 'a sprint now closed' : 'the backlog'
 }
 
-/** A sprint name's pattern, its numbers as `<n>`: "Web - Cooldown 12.2" is "Web - Cooldown <n>.<n>". */
+/** A sprint name's pattern, its numbers as `<n>`: "Web - Cycle 7.2" is "Web - Cycle <n>.<n>". */
 const sprintPattern = (name: string) => name.replace(/\d+/g, '<n>')
 
 /** A title's prefix, its numbers as `<n>`: "P3 - Export fails" is "P<n> - ", "[Editor] x" is "[Editor] ". */
@@ -227,12 +221,18 @@ const SYSTEM_FIELDS = new Set([
 /** The fields godmode always sets itself, which no rule needs to name. */
 const GODMODE_SET: readonly string[] = ['summary', 'description', 'issuetype', 'project', 'reporter']
 
-/** A type's fields: required by Jira (with the usual value where tickets show one), set by habit, or left holding template text. */
-const fieldsAnswer = (rows: readonly TicketRow[], meta: readonly FieldMeta[]) => {
+const fieldLabel = (name: string) => (name === 'priority' ? 'Priority' : name)
+
+/**
+ * A type's fields: required by Jira (with the usual value where tickets show one), set by
+ * habit, or left holding template text; as the file's answer and as the summary's phrase.
+ */
+const fieldsOf = (rows: readonly TicketRow[], meta: readonly FieldMeta[]) => {
   const named = rows.map(row => row.fields)
   const required = meta.filter(field => field.isRequired && !field.hasDefault && !GODMODE_SET.includes(field.id)).map(field => field.name)
   const usual = (name: string) => settled(named.flatMap(fields => valueText(fields[name]) ?? []), rows.length)?.value
   const parts = required.map(name => `${name} (required by Jira${usual(name) === undefined ? '' : `, usually ${usual(name)}`})`)
+  const briefs = required.map(name => (usual(name) === undefined ? `${name} required, asked each time` : `${name} ${usual(name)}`))
   const templates: string[] = []
   const candidates = [...new Set(named.flatMap(fields => Object.keys(fields)))].filter(name => !SYSTEM_FIELDS.has(name) && !required.includes(name))
   for (const name of candidates) {
@@ -243,32 +243,38 @@ const fieldsAnswer = (rows: readonly TicketRow[], meta: readonly FieldMeta[]) =>
       continue
     }
     const habit = settled(texts, rows.length)
-    if (habit !== undefined && habit.value.length <= 40) parts.push(`${name === 'priority' ? 'Priority' : name} = ${habit.value} (habit, ${habit.count} of ${rows.length})`)
+    if (habit === undefined || habit.value.length > 40) continue
+    parts.push(`${fieldLabel(name)} = ${habit.value} (habit, ${habit.count} of ${rows.length})`)
+    briefs.push(`${fieldLabel(name)} ${habit.value}`)
   }
-  if (templates.length > 0) parts.push(`fill or leave: ${templates.join(', ')} (template text)`)
-  return parts.length === 0 ? 'none' : parts.join('; ')
+  if (templates.length > 0) {
+    parts.push(`fill or leave: ${templates.join(', ')} (template text)`)
+    briefs.push(`${templates.join(', ')} to fill in`)
+  }
+  return { answer: parts.length === 0 ? 'none' : parts.join('; '), ...(briefs.length === 0 ? {} : { brief: briefs.join(', ') }) }
 }
 
-/** The kinds of work with the issue type the evidence settles for each, and that type's own tickets. */
-type Chosen = { type: string; evidence: Evidence }
+/** The issue type the tickets settle for a kind of work, and that type's own tickets. */
+type Chosen = { type: string; rows: TicketRow[] }
 
 /**
  * Where a type's new tickets go, with the naming pattern of the sprints they go in when one
- * shows ("Web - Cooldown <n>.<n>"): a team's active and next sprints are often named
- * apart, so the pattern is read per type and placement, never across the board.
+ * shows ("Web - Cycle <n>.<n>"): a team's active and next sprints are often named apart, so
+ * the pattern is read per type and placement, never across the board.
  */
 const placementItems = (chosen: readonly Chosen[]): ChecklistItem[] =>
-  chosen.map(({ type, evidence }) => {
-    const where = evidence.rows.map(row => placementOf(row.sprints))
+  chosen.map(({ type, rows }) => {
+    const where = rows.map(row => placementOf(row.sprints))
     const top = settled(where, where.length)
     if (top === undefined) {
       return { heading: 'Placement', item: type, answer: `? (${countsOf(where).map(entry => `${entry.value} ${entry.count}`).join(', ')})`, question: `Where does a new ${type} go: the active sprint, the next sprint, or the backlog? Name the sprint if it follows a pattern.` }
     }
-    const open = evidence.rows.filter(row => placementOf(row.sprints) === top.value).flatMap(row => row.sprints.filter(sprint => sprint.state !== 'closed'))
+    const open = rows.filter(row => placementOf(row.sprints) === top.value).flatMap(row => row.sprints.filter(sprint => sprint.state !== 'closed'))
     const pattern = settled(open.map(sprint => sprintPattern(sprint.name)), open.length)
     const example = open.find(sprint => pattern !== undefined && sprintPattern(sprint.name) === pattern.value)?.name
     const named = pattern === undefined || example === undefined ? '' : `, named like "${pattern.value}" (e.g. "${example}")`
-    return { heading: 'Placement', item: type, answer: `${top.value}${named}`, source: sourceOf(evidence, top.count) }
+    const brief = `in ${top.value}${pattern === undefined || example === undefined ? '' : ` (named like "${pattern.value}")`}`
+    return { heading: 'Placement', item: type, answer: `${top.value}${named}`, source: sourceOf(top.count), brief }
   })
 
 /**
@@ -277,90 +283,144 @@ const placementItems = (chosen: readonly Chosen[]): ChecklistItem[] =>
  * time, unless the answer is none.
  */
 const parentItems = (chosen: readonly Chosen[]): ChecklistItem[] =>
-  chosen.map(({ type, evidence }): ChecklistItem => {
-    const rows = evidence.rows
+  chosen.map(({ type, rows }): ChecklistItem => {
     const withParent = rows.filter(row => row.hasParent)
     const parentType = countsOf(withParent.flatMap(row => row.parentType ?? []))[0]?.value ?? 'parent'
     const article = /^[aeiou]/i.test(parentType) ? 'an' : 'a'
-    const answer =
-      withParent.length >= Math.ceil(rows.length * 0.9)
-        ? `${article} ${parentType}; ask the person which one each time`
-        : withParent.length === 0
-          ? 'none'
-          : `sometimes ${article} ${parentType} (${withParent.length} of ${rows.length}); ask the person each time`
-    return { heading: 'Parent', item: type, answer, source: sourceOf(evidence, rows.length) }
+    const source = sourceOf(rows.length)
+    if (withParent.length >= Math.ceil(rows.length * 0.9)) return { heading: 'Parent', item: type, answer: `${article} ${parentType}; ask the person which one each time`, source, brief: `under ${article} ${parentType} you pick` }
+    if (withParent.length === 0) return { heading: 'Parent', item: type, answer: 'none', source, brief: 'no parent' }
+    return { heading: 'Parent', item: type, answer: `sometimes ${article} ${parentType} (${withParent.length} of ${rows.length}); ask the person each time`, source, brief: `sometimes under ${article} ${parentType}` }
   })
 
 /** A type's title prefix and description template, when its tickets show one. */
 const writingItems = (chosen: readonly Chosen[]): ChecklistItem[] => [
-  ...chosen.map(({ type, evidence }): ChecklistItem => {
-    const prefix = settled(evidence.rows.flatMap(row => titlePrefix(row.title) ?? []), evidence.rows.length)
-    if (prefix !== undefined) return { heading: 'Title', item: type, answer: `starts "${prefix.value}"`, source: sourceOf(evidence, prefix.count) }
-    return evidence.rows.length >= 3
-      ? { heading: 'Title', item: type, answer: 'no fixed prefix', source: sourceOf(evidence, evidence.rows.length) }
+  ...chosen.map(({ type, rows }): ChecklistItem => {
+    const prefix = settled(rows.flatMap(row => titlePrefix(row.title) ?? []), rows.length)
+    if (prefix !== undefined) return { heading: 'Title', item: type, answer: `starts "${prefix.value}"`, source: sourceOf(prefix.count), brief: `title starts "${prefix.value}"` }
+    return rows.length >= 3
+      ? { heading: 'Title', item: type, answer: 'no fixed prefix', source: sourceOf(rows.length) }
       : { heading: 'Title', item: type, answer: '?', question: `Does a ${type} title follow a pattern, like a "P3 - " prefix?` }
   }),
-  ...chosen.map(({ type, evidence }): ChecklistItem => {
-    const fields = [...new Set(evidence.rows.flatMap(row => Object.keys(row.fields)))].filter(name => /description/i.test(name))
+  ...chosen.map(({ type, rows }): ChecklistItem => {
+    const fields = [...new Set(rows.flatMap(row => Object.keys(row.fields)))].filter(name => /description/i.test(name))
     const found = fields.flatMap(name => {
-      const headings = evidence.rows.map(row => new Set(headingsOf(row.fields[name])))
-      const common = [...new Set(headings.flatMap(set => [...set]))].filter(heading => headings.filter(set => set.has(heading)).length >= Math.ceil(evidence.rows.length * 0.6))
-      return common.length === 0 ? [] : [`${name === 'description' ? 'Description' : name}: ${common.join(', ')}`]
+      const headings = rows.map(row => new Set(headingsOf(row.fields[name])))
+      const common = [...new Set(headings.flatMap(set => [...set]))].filter(heading => headings.filter(set => set.has(heading)).length >= Math.ceil(rows.length * 0.6))
+      return common.length === 0 ? [] : [{ name: name === 'description' ? 'Description' : name, common }]
     })
-    if (found.length > 0) return { heading: 'Description', item: type, answer: found.join('; '), source: sourceOf(evidence, evidence.rows.length) }
-    return evidence.rows.length >= 3
-      ? { heading: 'Description', item: type, answer: 'free text', source: sourceOf(evidence, evidence.rows.length) }
+    if (found.length > 0) {
+      return {
+        heading: 'Description',
+        item: type,
+        answer: found.map(entry => `${entry.name}: ${entry.common.join(', ')}`).join('; '),
+        source: sourceOf(rows.length),
+        brief: found.map(entry => `${entry.name.toLowerCase()} with ${entry.common.join(' / ')}`).join(', '),
+      }
+    }
+    return rows.length >= 3
+      ? { heading: 'Description', item: type, answer: 'free text', source: sourceOf(rows.length) }
       : { heading: 'Description', item: type, answer: '?', question: `Does a ${type} description follow a template, and which headings?` }
   }),
 ]
 
 /** Labels and components, only when the tickets actually use them. */
-const tagItems = (own: readonly TicketRow[], team: readonly TicketRow[]): ChecklistItem[] => {
-  const all: Evidence = own.length > 0 ? { rows: [...own], source: 'yours' } : { rows: [...team], source: 'team' }
-  return (['labels', 'components'] as const).flatMap(key => {
-    const used = all.rows.filter(row => valueText(row.fields[key]) !== undefined)
-    if (used.length === 0 || used.length < Math.ceil(all.rows.length * 0.3)) return []
+const tagItems = (rows: readonly TicketRow[]): ChecklistItem[] =>
+  (['labels', 'components'] as const).flatMap(key => {
+    const used = rows.filter(row => valueText(row.fields[key]) !== undefined)
+    if (used.length === 0 || used.length < Math.ceil(rows.length * 0.3)) return []
     const values = countsOf(used.flatMap(row => (valueText(row.fields[key]) ?? '').split(', '))).slice(0, 4).map(entry => entry.value)
-    return [{ heading: 'Labels and components', item: key === 'labels' ? 'Labels' : 'Components', answer: values.join(', '), source: sourceOf(all, used.length) }]
+    return [{ heading: 'Labels and components', item: key === 'labels' ? 'Labels' : 'Components', answer: values.join(', '), source: sourceOf(used.length) }]
   })
-}
+
+const ASSIGNEE: ChecklistItem = { heading: 'Assignee', item: 'Assignee', answer: 'you, unless you say otherwise', source: 'godmode\'s default' }
 
 /**
- * The checklist (D76): the decisions godmode makes each time it files a Jira ticket, each
- * answered from the person's own tickets first and the team's only where theirs say nothing,
- * each with its source; an item nothing settles is "?". Counts of issue types across the
- * board are never part of it.
+ * The checklist (D76, D79): the decisions godmode makes each time it files a Jira ticket, each
+ * answered from the project's latest tickets, whoever filed them, each with its source; an item
+ * nothing settles is "?". Counts of issue types across the board are never part of it.
  */
-export const checklistOf = (data: Pick<BoardData, 'own' | 'team' | 'typeFields'>): ChecklistItem[] => {
+export const checklistOf = (data: Pick<BoardData, 'team' | 'typeFields'>): ChecklistItem[] => {
   const names = new Map<string, string>()
   for (const meta of Object.values(data.typeFields)) for (const field of meta) names.set(field.id, field.name)
-  const own = data.own.flatMap(issue => ticketRowOf(issue, names) ?? [])
-  const team = data.team.flatMap(issue => ticketRowOf(issue, names) ?? [])
+  const rows = data.team.flatMap(issue => ticketRowOf(issue, names) ?? [])
   const chosen: Chosen[] = []
   const types = KINDS.map((kind): ChecklistItem => {
-    const evidence = evidenceFor(own, team, row => kindOf(row) === kind.key)
-    const top = evidence === undefined ? undefined : countsOf(evidence.rows.map(row => row.type))[0]
-    if (evidence === undefined || top === undefined) return { heading: 'Issue type', item: kind.label, answer: '?', question: `Which issue type does a ${kind.label.toLowerCase()} get?` }
-    chosen.push({ type: top.value, evidence: { ...evidence, rows: evidence.rows.filter(row => row.type === top.value) } })
-    return { heading: 'Issue type', item: kind.label, answer: top.value, source: sourceOf(evidence, top.count) }
+    const matching = rows.filter(row => kindOf(row) === kind.key)
+    const top = countsOf(matching.map(row => row.type))[0]
+    if (top === undefined) return { heading: 'Issue type', item: kind.label, answer: '?', question: `Which issue type does a ${kind.label.toLowerCase()} get?` }
+    if (!chosen.some(entry => entry.type === top.value)) chosen.push({ type: top.value, rows: matching.filter(row => row.type === top.value) })
+    return { heading: 'Issue type', item: kind.label, answer: top.value, source: sourceOf(top.count) }
   })
   return [
     ...types,
     ...placementItems(chosen),
     ...parentItems(chosen),
-    { heading: 'Assignee', item: 'Assignee', answer: 'you, unless you say otherwise', source: 'godmode\'s default' },
-    ...chosen.map(({ type, evidence }): ChecklistItem => ({ heading: 'Fields', item: type, answer: fieldsAnswer(evidence.rows, data.typeFields[type] ?? []), source: sourceOf(evidence, evidence.rows.length) })),
+    ASSIGNEE,
+    ...chosen.map(({ type, rows: typed }): ChecklistItem => ({ heading: 'Fields', item: type, ...fieldsOf(typed, data.typeFields[type] ?? []), source: sourceOf(typed.length) })),
     ...writingItems(chosen),
-    ...tagItems(own, team),
+    ...tagItems(rows),
   ]
 }
 
-/** One checklist line, as shown and as saved: "item: answer (source)". */
+/** At least this many tickets, with at least one kind of work settled, make a pattern worth showing. */
+const PATTERN_MIN = 3
+
+/** Whether the tickets show a pattern clear enough to confirm, rather than ask how to file. */
+const isClearPattern = (items: readonly ChecklistItem[], tickets: number) => tickets >= PATTERN_MIN && items.some(item => item.heading === 'Issue type' && item.answer !== '?')
+
+const BASIC_SOURCE = 'godmode\'s basic template'
+
+/**
+ * godmode's basic ticket template (D79), for a project with no written rules and no clear
+ * pattern: the project's own issue type for each kind of work where it has one, the backlog,
+ * no parent unless named, only the fields Jira requires, and a short title and a description
+ * of what, why and how to tell it is done.
+ */
+export const basicChecklist = (types: readonly string[]): ChecklistItem[] => [
+  ...KINDS.map((kind): ChecklistItem => {
+    const own = types.find(type => (kind.key === 'piece' ? /sub-?task/i.test(type) : kind.pattern.test(type) && !/sub-?task/i.test(type)))
+    return { heading: 'Issue type', item: kind.label, answer: own ?? kind.usual, source: own === undefined ? 'Jira\'s usual name' : 'the project\'s issue types' }
+  }),
+  { heading: 'Placement', item: 'Placement', answer: 'the backlog', source: BASIC_SOURCE },
+  { heading: 'Parent', item: 'Parent', answer: 'none, unless you name one', source: BASIC_SOURCE },
+  ASSIGNEE,
+  { heading: 'Fields', item: 'Fields', answer: 'only what Jira requires; ask the person for each required value', source: BASIC_SOURCE },
+  { heading: 'Title', item: 'Title', answer: 'short and specific, no prefix', source: BASIC_SOURCE },
+  { heading: 'Description', item: 'Description', answer: 'What, Why, Acceptance criteria (a checklist)', source: BASIC_SOURCE },
+]
+
+/** One checklist line, as saved: "item: answer (source)". */
 export const checklistLine = (item: ChecklistItem) => `- ${item.item}: ${item.answer}${item.source === undefined ? '' : ` (${item.source})`}`
 
-/** The checklist as the person reads it: each heading on a line of its own, then its items, one line each. */
-export const checklistLines = (items: readonly ChecklistItem[]) =>
-  [...new Set(items.map(item => item.heading))].flatMap(heading => [`${heading}:`, ...items.filter(item => item.heading === heading).map(checklistLine)])
+const isOpenItem = (item: ChecklistItem) => item.answer.startsWith('?')
+
+const pluralOf = (label: string) => KINDS.find(kind => kind.label === label)?.plural ?? label
+
+/**
+ * The checklist as the person confirms it (D79): a few plain sentences, one per issue type with
+ * what goes with it, then the other items, then what is asked next. The full checklist goes in
+ * the rules file, which the last line names.
+ */
+export const summaryLinesOf = (items: readonly ChecklistItem[], intro: string, path: string) => {
+  const kinds = new Map<string, string[]>()
+  for (const item of items) if (item.heading === 'Issue type' && !isOpenItem(item)) kinds.set(item.answer, [...(kinds.get(item.answer) ?? []), pluralOf(item.item)])
+  const briefsOf = (type: string) => items.flatMap(item => (item.item === type && item.heading !== 'Issue type' && item.brief !== undefined ? [item.brief] : []))
+  const hasBriefs = [...kinds.keys()].some(type => briefsOf(type).length > 0)
+  const typeLines = hasBriefs
+    ? [...kinds].map(([type, plurals]) => [`${plurals.join(' and ')}: ${type}`, ...briefsOf(type)].join(', '))
+    : kinds.size === 0
+      ? []
+      : [`Issue types: ${[...kinds].map(([type, plurals]) => `${type} for ${plurals.join(' and ').toLowerCase()}`).join(', ')}`]
+  const others = items.filter(item => item.heading !== 'Issue type' && !kinds.has(item.item) && !isOpenItem(item)).map(item => `${item.item}: ${item.answer}`)
+  const open = items.filter(isOpenItem).map(item => (item.item === item.heading ? item.heading.toLowerCase() : `${item.heading.toLowerCase()} for ${item.heading === 'Issue type' ? item.item.toLowerCase() : item.item}`))
+  return [
+    intro,
+    ...[...typeLines, ...others].map(line => `${line}.`),
+    ...(open.length === 0 ? [] : [`Asked next: ${open.join('; ')}.`]),
+    `Every detail goes in ${path}.`,
+  ]
+}
 
 /** The rules file, under the checklist's headings, so a hand edit is easy and the PM reads it the same way. */
 export const checklistFile = (items: readonly ChecklistItem[], project: string, how: string) => {
@@ -390,16 +450,109 @@ const EXPLAINED: readonly ChecklistItem[] = [
 ]
 
 // ---------------------------------------------------------------------------
+// Written conventions (D79): the project's own word comes before any pattern
+
+/** A written source of ticket-filing rules: where it is, and its text. */
+export type Written = { where: string; text: string }
+
+/** Files that may hold a section on filing tickets; only that section is read. */
+const SECTION_FILES: readonly string[] = ['CONTRIBUTING.md', '.github/CONTRIBUTING.md', 'docs/CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md']
+
+/** Folders of issue templates, every file of which is a written rule. */
+const TEMPLATE_DIRS: readonly string[] = ['.github/ISSUE_TEMPLATE', '.gitlab/issue_templates']
+
+/** Folders whose files are read when their name is about filing tickets. */
+const DOC_DIRS: readonly string[] = ['docs', 'doc', 'docs/conventions', 'docs/process', '.github']
+
+const FILING_NAME = /ticket|jira|filing|issue[-_ ]?template/i
+
+/** A heading about filing tickets; a bare "issues" (known issues, troubleshooting) is left out. */
+const FILING_HEADING = /\b(tickets?|jira|issue tracker|issue templates?|filing|bug reports?)\b/i
+
+/** godmode's own files, which are never the project's written rules. */
+const GODMODE_FILES: readonly string[] = [TICKET_RULES_FILE, 'ticket-template.md', 'project-rules.md']
+
+/** The most text kept from one source, and the most sources: enough to state rules, never a whole document. */
+const WRITTEN_CAP = 3_000
+const WRITTEN_MAX = 6
+
+/** The section under a heading about filing tickets, down to the next heading of its level or higher; undefined when none. */
+export const filingSectionIn = (text: string) => {
+  const lines = text.split('\n')
+  const start = lines.findIndex(line => /^#{1,4}\s/.test(line) && FILING_HEADING.test(line))
+  if (start === -1) return undefined
+  const level = /^(#+)/.exec(lines[start] ?? '')?.[1]?.length ?? 1
+  const end = lines.findIndex((line, index) => index > start && new RegExp(`^#{1,${level}}\\s`).test(line))
+  return lines.slice(start, end === -1 ? undefined : end).join('\n').trim()
+}
+
+/** A description template Jira holds for an issue type, as its field's default value. */
+const jiraTemplatesIn = (typeFields: Readonly<Record<string, FieldMeta[]>>): Written[] =>
+  Object.entries(typeFields).flatMap(([type, meta]) => {
+    const field = meta.find(entry => entry.id === 'description')
+    const text = field?.defaultValue === undefined ? undefined : typeof field.defaultValue === 'string' ? field.defaultValue.trim() : headingsOf(field.defaultValue).map(heading => `## ${heading}`).join('\n')
+    return text === undefined || text === '' ? [] : [{ where: `Jira's description template for ${type}`, text }]
+  })
+
+/** The written ticket-filing rules the repo and Jira hold (D79): issue templates, filing docs, a filing section of a conventions file, Jira's description templates. */
+async function writtenRulesOf($: EngineInterface, place: Place, typeFields: Readonly<Record<string, FieldMeta[]>>): Promise<Written[]> {
+  const root = place.project.root
+  const found: Written[] = []
+  const read = async (relative: string) => (await $.fs.read(`${root}/${relative}`).catch(() => undefined))?.trim()
+  const isGodmodes = (relative: string) => GODMODE_FILES.some(name => relative.endsWith(`/${name}`) || relative === name)
+  for (const dir of TEMPLATE_DIRS) {
+    const entries = await $.fs.list(`${root}/${dir}`).catch(() => [])
+    for (const entry of entries.filter(file => file.kind === 'file' && /\.(md|ya?ml)$/i.test(file.name))) {
+      const text = await read(`${dir}/${entry.name}`)
+      if (text !== undefined && text !== '') found.push({ where: `${dir}/${entry.name}`, text })
+    }
+  }
+  for (const dir of DOC_DIRS) {
+    const entries = await $.fs.list(`${root}/${dir}`).catch(() => [])
+    for (const entry of entries.filter(file => file.kind === 'file' && /\.md$/i.test(file.name) && FILING_NAME.test(file.name))) {
+      const relative = `${dir}/${entry.name}`
+      if (isGodmodes(relative) || found.some(written => written.where === relative)) continue
+      const text = await read(relative)
+      if (text !== undefined && text !== '') found.push({ where: relative, text })
+    }
+  }
+  for (const file of SECTION_FILES) {
+    const text = await read(file)
+    const section = text === undefined ? undefined : filingSectionIn(text)
+    if (section !== undefined && section !== '') found.push({ where: `${file} ("${flat(section.split('\n')[0] ?? '').replace(/^#+\s*/, '')}")`, text: section })
+  }
+  found.push(...jiraTemplatesIn(typeFields))
+  return found.slice(0, WRITTEN_MAX).map(written => ({ ...written, text: written.text.length > WRITTEN_CAP ? `${written.text.slice(0, WRITTEN_CAP)}\n[cut]` : written.text }))
+}
+
+const HEADINGS_LINE = '## Issue type, ## Placement, ## Parent, ## Assignee, ## Fields, ## Title, ## Description, ## Labels and components'
+
+/** The written rules handed to the model to turn into the rules file; the tickets' pattern only fills what they leave open. */
+const writtenToModel = (project: string, written: readonly Written[], pattern: string | undefined) =>
+  [
+    `Written ticket-filing rules were found for ${project}. They are the project's own word, so they win over any pattern in the tickets:`,
+    ...written.map(entry => `- ${entry.where}`),
+    `Write ticket-filing.md from them, one line per item under these headings: ${HEADINGS_LINE}. Keep their wording where it is a rule. Mark "?" what they leave open${pattern === undefined ? '' : '; the pattern read from the team\'s latest tickets, below, may fill such a gap, and its line then says "(from the team\'s tickets)"'}.`,
+    'Then call ticket_rules with `rules` (the whole file), `summary` (a few plain sentences, one per line: one per kind of ticket with its issue type, where it goes and what it needs, then anything else) and `source` (where the rules came from, in a short phrase). godmode shows the person the summary and saves on their yes.',
+    ...written.flatMap(entry => ['', `--- ${entry.where}`, entry.text]),
+    ...(pattern === undefined ? [] : ['', '--- The pattern in the team\'s latest tickets (fills gaps only)', pattern]),
+  ].join('\n')
+
+// ---------------------------------------------------------------------------
 // The tool
 
-/** The `ticket_rules` tool: read, learn or change how the person files Jira tickets. */
+/** The `ticket_rules` tool: read, learn or change how tickets are filed in the project's Jira. */
 export const TICKET_RULES_TOOL: ToolSpec & { name: 'ticket_rules' } = {
   name: 'ticket_rules',
   description:
-    'The project\'s Jira ticket-filing rules (ticket-filing.md), a checklist: issue type per kind of work, placement, parent, assignee, fields, title, description, labels and components. With no arguments while coding: answers the rules as they stand; read them before every ticket_create on Jira, and ask the person for any "?" item. With no arguments in setup or in /godmode setup: asks the person whether to scan their tickets (read-only) and confirm, or answer the checklist themselves; saves only on their yes. With `rules` (the whole file, same headings): shows the rules to the person and saves them on their yes. Use it when the person gives a new filing rule ("from now on bugs go in the next sprint"): read the rules, change that line, call it with the whole file.',
+    'The project\'s Jira ticket-filing rules (ticket-filing.md), a checklist: issue type per kind of work, placement, parent, assignee, fields, title, description, labels and components. With no arguments while coding: answers the rules as they stand; read them before every ticket_create on Jira, and ask the person for any "?" item. With no arguments in setup or in /godmode setup: learns the rules, in this order: written rules in the repo or in Jira; else the pattern in the team\'s latest tickets, which the person confirms; else it asks the person, offering godmode\'s basic ticket template first. With `rules` (the whole file, same headings), `summary` (plain sentences for the person) and `source`: shows the summary to the person and saves the rules on their yes. Use it when the person gives a new filing rule ("from now on bugs go in the next sprint"): read the rules, change that line, call it with the whole file.',
   inputSchema: {
     type: 'object',
-    properties: { rules: { type: 'string', description: 'The whole rules file, under the checklist headings.' } },
+    properties: {
+      rules: { type: 'string', description: 'The whole rules file, under the checklist headings.' },
+      summary: { type: 'string', description: 'The rules in a few plain sentences, one per line, shown to the person instead of the file.' },
+      source: { type: 'string', description: 'Where the rules came from, in a short phrase (a file, Jira\'s templates, the person\'s words).' },
+    },
   },
   isDeferred: false,
 }
@@ -424,6 +577,9 @@ async function placeOf($: EngineInterface, current: GodmodeMode): Promise<Place 
   return { project, dir, answers: { ...found.shared.answers, ...(found.personal?.answers ?? {}) }, isSetup: false }
 }
 
+/** The rules file's path as the person reads it. */
+const rulesPathOf = (place: Place) => notePath(place.project, `${place.dir}/${TICKET_RULES_FILE}`)
+
 /** Asks one question, on one line; undefined when nobody could answer. */
 async function ask($: EngineInterface, question: string, options: string[], header: string): Promise<string | undefined> {
   try {
@@ -435,44 +591,71 @@ async function ask($: EngineInterface, question: string, options: string[], head
 
 const NOBODY = 'godmode could not ask the person (a headless run, or the question was dismissed). Nothing was saved. Ask them the ticket-filing checklist in plain words, then call ticket_rules with `rules`.'
 
+/** Records the rules' place in the setup run, or in the note with the conventions it fingerprints. */
+async function recordRules($: EngineInterface, place: Place, value: string, path?: string): Promise<string | undefined> {
+  if (place.isSetup) {
+    await update($, setupRun, run => ({
+      ...run,
+      answers: { ...(run.answers ?? {}), [TICKET_RULES_KEY]: value },
+      written: path === undefined ? run.written : [...run.written.filter(entry => entry.path !== path), { template: TICKET_RULES_FILE, path }],
+    }))
+    return undefined
+  }
+  const found = await readNote($, place.project)
+  if (found.status !== 'found') return 'the setup note could not be read, so it was not recorded there. Run `/godmode audit`.'
+  const print = path === undefined ? undefined : await fingerprintOf($, place.project, value)
+  const kept = found.shared.conventions.filter(file => file.path !== value)
+  const conventions = [...kept, ...(print === undefined ? [] : [{ path: value, fingerprint: print }])]
+  await writeSharedNote($, found.dir, { ...found.shared, answers: { ...found.shared.answers, [TICKET_RULES_KEY]: value }, conventions })
+  return undefined
+}
+
 /** Writes the rules file and records it: in the setup run, or straight into the note's conventions with a new fingerprint. */
 async function writeRules($: EngineInterface, place: Place, rules: string): Promise<string> {
   const path = `${place.dir}/${TICKET_RULES_FILE}`
   const relative = notePath(place.project, path)
   await $.fs.write(path, `${rules.trim()}\n`)
-  if (place.isSetup) {
-    await update($, setupRun, run => ({
-      ...run,
-      answers: { ...(run.answers ?? {}), [TICKET_RULES_KEY]: relative },
-      written: [...run.written.filter(entry => entry.path !== path), { template: TICKET_RULES_FILE, path }],
-    }))
-    return `Saved ${relative}. setup_finish adds it to the conventions the loop follows.`
-  }
-  const found = await readNote($, place.project)
-  if (found.status !== 'found') return `Saved ${relative}, but the setup note could not be read, so its fingerprint was not taken. Run \`/godmode audit\`.`
-  const print = await fingerprintOf($, place.project, relative)
-  const conventions = [...found.shared.conventions.filter(file => file.path !== relative), ...(print === undefined ? [] : [{ path: relative, fingerprint: print }])]
-  await writeSharedNote($, found.dir, { ...found.shared, answers: { ...found.shared.answers, [TICKET_RULES_KEY]: relative }, conventions })
-  return `Saved ${relative}, and it is among the conventions the loop follows. Follow it from the next ticket on.`
+  const problem = await recordRules($, place, relative, path)
+  if (problem !== undefined) return `Saved ${relative}, but ${problem}`
+  return place.isSetup ? `Saved ${relative}. setup_finish adds it to the conventions the loop follows.` : `Saved ${relative}, and it is among the conventions the loop follows. Follow it from the next ticket on.`
 }
 
-/** Shows rules one line per log line and saves them on the person's yes. */
-async function saveRules($: EngineInterface, place: Place, rules: string): Promise<string> {
-  logLines($, rules)
-  const answer = await ask($, 'Save the ticket-filing rules shown above?', ['Save', 'Not yet'], 'Ticket rules')
-  if (answer === undefined) return NOBODY
-  if (answer !== 'Save') return 'The person did not save these rules. Ask what to change, then call ticket_rules with the new `rules`.'
-  return writeRules($, place, rules)
+/** The answer that records a project the person files tickets in with no rules. */
+export const NO_TICKET_RULES = 'none'
+
+/** The person keeps no filing rules: recorded, so neither setup nor an update asks again. */
+async function keepNoRules($: EngineInterface, place: Place): Promise<string> {
+  const problem = await recordRules($, place, NO_TICKET_RULES)
+  return `The person keeps no ticket-filing rules${problem === undefined ? '' : `, but ${problem}`}. godmode files with the setup's default issue type and asks the person where a ticket goes when it is not clear.`
 }
+
+const SAVE = 'Save'
+const CORRECT = 'Correct it'
 
 const toModel = (said: string, draft: string) =>
   [
-    'The person corrected the checklist, in their words:',
+    'The person corrected the ticket rules, in their words:',
     `"${said.trim()}"`,
-    'Rewrite the rules below with their corrections (theirs win; keep what they did not correct; an item still unknown stays "?"), then call ticket_rules with `rules` holding the whole file; godmode shows it to them and saves it on their yes.',
+    'Rewrite the rules below with their corrections (theirs win; keep what they did not correct; an item still unknown stays "?"), then call ticket_rules with `rules` holding the whole file and `summary` in a few plain sentences; godmode shows the summary to them and saves on their yes.',
     '',
     draft,
   ].join('\n')
+
+/** Shows the rules (their summary when there is one) and saves them on the person's yes; a correction goes back to the model. */
+async function saveRules($: EngineInterface, place: Place, rules: string, summary?: readonly string[]): Promise<string> {
+  logLines($, summary === undefined || summary.length === 0 ? rules : summary.join('\n'))
+  const answer = await ask($, 'Save these ticket rules?', [SAVE, CORRECT], 'Ticket rules')
+  if (answer === undefined) return NOBODY
+  if (answer === SAVE) return writeRules($, place, rules)
+  if (answer === CORRECT) {
+    const said = await ask($, 'What should change? Type it under Other.', ['Save them as they are', 'Not yet'], 'Ticket rules')
+    if (said === undefined) return NOBODY
+    if (said === 'Save them as they are') return writeRules($, place, rules)
+    if (said === 'Not yet') return 'The person did not save these rules. Ask what to change, then call ticket_rules with the new `rules`.'
+    return toModel(said, rules)
+  }
+  return toModel(answer, rules)
+}
 
 const ASK_EACH_TIME = 'Ask me each time'
 const LEAVE_OUT = 'Leave it out'
@@ -499,52 +682,87 @@ async function explain($: EngineInterface, place: Place, project: string): Promi
   const items = await askItems($, EXPLAINED)
   if (items === undefined) return NOBODY
   if (items.length === 0) return 'The person left every item out: nothing was saved. `/godmode setup` with topic `tickets` asks again.'
-  return saveRules($, place, checklistFile(items, project, 'the person answered the checklist'))
+  return saveRules($, place, checklistFile(items, project, 'the person answered the checklist'), summaryLinesOf(items, `Ticket rules for ${project}, from your answers:`, rulesPathOf(place)))
 }
 
-const EXPLAIN = 'I\'ll explain it myself'
-const TRY_AGAIN = 'Try the scan again'
+/** godmode's basic template, shown as a summary and saved on the person's yes. */
+async function useBasic($: EngineInterface, place: Place, project: string, types: readonly string[]): Promise<string> {
+  const items = basicChecklist(types)
+  return saveRules($, place, checklistFile(items, project, BASIC_SOURCE), summaryLinesOf(items, `godmode's basic ticket template for ${project}:`, rulesPathOf(place)))
+}
 
-/** The scan could not help: says why in one plain sentence, and offers explaining first, then another try. */
-async function scanFailed($: EngineInterface, place: Place, project: string, why: string, tries: number): Promise<string> {
-  const options = tries < 2 ? [EXPLAIN, TRY_AGAIN] : [EXPLAIN, 'Skip for now']
-  // The reason is cut, never the question: a dialog shows a long text cut off.
-  const reason = why.length > 150 ? `${why.slice(0, 147)}...` : why
-  const answer = await ask($, `${reason.replace(/\.$/, '')}. How should godmode learn your team's ticket rules?`, options, 'Ticket rules')
-  if (answer === undefined) return NOBODY
-  if (answer === TRY_AGAIN) return scanAndConfirm($, place, tries + 1)
-  if (answer === 'Skip for now') return 'The person skipped the ticket rules: nothing was saved. `/godmode setup` with topic `tickets` adds them later.'
-  return explain($, place, project)
+const BASIC = 'Use a basic ticket template'
+const DESCRIBE = 'Describe it'
+const TRY_AGAIN = 'Try the scan again'
+const NO_RULES = 'No rules: file freely'
+const ITEM_BY_ITEM = 'Answer item by item'
+
+/** The person describes how tickets are filed, in their own words; the model writes the rules from them. */
+async function describe($: EngineInterface, place: Place, project: string, types: readonly string[]): Promise<string> {
+  const said = await ask($, `Describe how tickets are filed in ${project}: issue types, where they go, required fields, title and description. Type it under Other.`, [BASIC, ITEM_BY_ITEM], 'Ticket rules')
+  if (said === undefined) return NOBODY
+  if (said === BASIC) return useBasic($, place, project, types)
+  if (said === ITEM_BY_ITEM) return explain($, place, project)
+  return toModel(said, checklistFile(basicChecklist(types), project, `the person's description, over ${BASIC_SOURCE}`))
 }
 
 /**
- * Scans the person's tickets (the team's where theirs say nothing), shows the checklist one
- * line each, and on "Looks right" asks each "?" item, then saves. A correction typed instead
- * goes back to the model with the checklist, to rewrite.
+ * Nothing written and no clear pattern (D79): says why in one plain sentence, and asks how to
+ * file, godmode's basic template first; another scan is offered once when the scan failed.
  */
-async function scanAndConfirm($: EngineInterface, place: Place, tries = 1): Promise<string> {
-  const data = await jiraBoardData($, place.answers)
-  const project = typeof place.answers.jiraProject === 'string' ? place.answers.jiraProject : 'the project'
-  if (typeof data === 'string') return scanFailed($, place, project, plainError(data), tries)
-  if (data.own.length === 0 && data.team.length === 0) return scanFailed($, place, data.project, `The scan found nothing to read: ${data.project} has no issues yet`, tries)
-  const items = checklistOf(data)
-  const how = data.own.length > 0 ? `read from ${data.own.length} of your latest tickets` : `read from the team's latest ${data.team.length} tickets, as you have none in ${data.project}`
-  logLines($, [`How you file tickets in ${data.project}, ${how}:`, ...checklistLines(items)].join('\n'))
-  const seen = await ask($, 'Is this checklist right? Items marked "?" are asked next. Pick "Correct it", or type the fixes under Other.', ['Looks right', 'Correct it'], 'Ticket rules')
+async function askHowToFile($: EngineInterface, place: Place, project: string, why: string, types: readonly string[], retry?: () => Promise<string>): Promise<string> {
+  const options = [BASIC, DESCRIBE, ...(retry === undefined ? [] : [TRY_AGAIN]), NO_RULES]
+  // The reason is cut, never the question: a dialog shows a long text cut off.
+  const reason = why.length > 150 ? `${why.slice(0, 147)}...` : why
+  const answer = await ask($, `${reason.replace(/\.$/, '')}. How should godmode file tickets in ${project}?`, options, 'Ticket rules')
+  if (answer === undefined) return NOBODY
+  if (answer === TRY_AGAIN && retry !== undefined) return retry()
+  if (answer === NO_RULES) return keepNoRules($, place)
+  if (answer === DESCRIBE) return describe($, place, project, types)
+  if (answer === BASIC) return useBasic($, place, project, types)
+  return toModel(answer, checklistFile(basicChecklist(types), project, `the person's words, over ${BASIC_SOURCE}`))
+}
+
+/** The tickets' pattern, as a short summary the person confirms; then each "?" item is asked, and the rules saved. */
+async function confirmPattern($: EngineInterface, place: Place, data: BoardData, items: readonly ChecklistItem[]): Promise<string> {
+  const how = `read from the team's latest ${data.team.length} tickets`
+  logLines($, summaryLinesOf(items, `How tickets are filed in ${data.project}, ${how}:`, rulesPathOf(place)).join('\n'))
+  const seen = await ask($, `Is this how tickets are filed in ${data.project}? Items "asked next" come right after.`, ['Yes', CORRECT, BASIC], 'Ticket rules')
   if (seen === undefined) return NOBODY
   const draft = checklistFile(items, data.project, `${how}, then confirmed by the person`)
-  if (seen === 'Correct it') {
-    const fixes = await ask($, 'What should change? Type it under Other.', ['Keep it as it is', EXPLAIN], 'Ticket rules')
+  if (seen === BASIC) return useBasic($, place, data.project, data.types)
+  if (seen === CORRECT) {
+    const fixes = await ask($, 'What should change? Type it under Other.', ['Keep it as it is', ITEM_BY_ITEM], 'Ticket rules')
     if (fixes === undefined) return NOBODY
-    if (fixes === EXPLAIN) return explain($, place, data.project)
+    if (fixes === ITEM_BY_ITEM) return explain($, place, data.project)
     if (fixes !== 'Keep it as it is') return toModel(fixes, draft)
-  } else if (seen !== 'Looks right') return toModel(seen, draft)
+  } else if (seen !== 'Yes') return toModel(seen, draft)
   const answered = await askItems($, items)
   if (answered === undefined) return NOBODY
   return writeRules($, place, checklistFile(answered, data.project, `${how}, then confirmed by the person`))
 }
 
-/** Serves `ticket_rules` (D74, D76): the main thread in any mode, the setup agent in setup mode. */
+/**
+ * Learns the ticket-filing rules (D79), the project's own word first: the written rules in the
+ * repo and in Jira, handed to the model to write up; else the pattern in the team's latest
+ * tickets, confirmed as a short summary; else the person is asked, godmode's basic template
+ * first.
+ */
+async function learnRules($: EngineInterface, place: Place, tries = 1): Promise<string> {
+  const project = typeof place.answers.jiraProject === 'string' ? place.answers.jiraProject : 'the project'
+  const data = await jiraBoardData($, place.answers)
+  const written = await writtenRulesOf($, place, typeof data === 'string' ? {} : data.typeFields)
+  const items = typeof data === 'string' ? [] : checklistOf(data)
+  if (written.length > 0) return writtenToModel(typeof data === 'string' ? project : data.project, written, items.length === 0 ? undefined : checklistFile(items, project, 'the pattern in the team\'s latest tickets'))
+  if (typeof data === 'string') return askHowToFile($, place, project, plainError(data), [], tries < 2 ? () => learnRules($, place, tries + 1) : undefined)
+  if (data.team.length === 0) return askHowToFile($, place, data.project, `${data.project} has no tickets yet and no written rules`, data.types)
+  if (!isClearPattern(items, data.team.length)) return askHowToFile($, place, data.project, `godmode found no written rules and no clear pattern in ${data.project}'s ${data.team.length} latest tickets`, data.types)
+  return confirmPattern($, place, data, items)
+}
+
+const linesOf = (text: string) => text.split('\n').map(line => line.trim()).filter(line => line !== '')
+
+/** Serves `ticket_rules` (D74, D76, D79): the main thread in any mode, the setup agent in setup mode. */
 export async function serveTicketRules($: EngineInterface, e: { agentId?: string } & Record<string, unknown>) {
   if ((await read($, isOn)) !== true) return { deny: 'godmode is off, so it keeps no ticket rules. The person switches it on with `/godmode`.' }
   const current = await read($, mode)
@@ -553,18 +771,21 @@ export async function serveTicketRules($: EngineInterface, e: { agentId?: string
   if (typeof place === 'string') return { deny: place }
   if (trackerKindOf(String(place.answers.tracker ?? '')) !== 'jira') return { deny: 'Ticket rules are for a Jira tracker; this project files tickets elsewhere.' }
   const rules = typeof e.rules === 'string' ? e.rules.trim() : ''
-  if (rules !== '') return { result: await saveRules($, place, rules) }
+  if (rules !== '') {
+    const summary = typeof e.summary === 'string' ? linesOf(e.summary) : []
+    const source = typeof e.source === 'string' && e.source.trim() !== '' ? e.source.trim() : undefined
+    const shown = summary.length === 0 ? undefined : [source === undefined ? 'The ticket rules:' : `The ticket rules, from ${source}:`, ...summary, `Every detail goes in ${rulesPathOf(place)}.`]
+    return { result: await saveRules($, place, rules, shown) }
+  }
   if (current === 'coding') {
     const text = await $.fs.read(`${place.dir}/${TICKET_RULES_FILE}`).catch(() => undefined)
+    if (text !== undefined) return { result: `The ticket-filing rules (${TICKET_RULES_FILE}):\n\n${text}` }
+    const none = place.answers[TICKET_RULES_KEY] === NO_TICKET_RULES
     return {
-      result:
-        text === undefined
-          ? 'This project has no ticket rules yet: file with the setup\'s default issue type, and ask the person where a ticket goes when it is not clear. `/godmode setup` with topic `tickets` learns the rules.'
-          : `The ticket-filing rules (${TICKET_RULES_FILE}):\n\n${text}`,
+      result: none
+        ? 'The person keeps no ticket-filing rules: file with the setup\'s default issue type, and ask the person where a ticket goes when it is not clear.'
+        : 'This project has no ticket rules yet: file with the setup\'s default issue type, and ask the person where a ticket goes when it is not clear. `/godmode setup` with topic `tickets` learns the rules.',
     }
   }
-  const project = typeof place.answers.jiraProject === 'string' ? place.answers.jiraProject : 'the project'
-  const how = await ask($, 'How should godmode learn how you file tickets?', ['Scan my tickets, then I confirm', EXPLAIN], 'Ticket rules')
-  if (how === undefined) return { result: NOBODY }
-  return { result: how === EXPLAIN ? await explain($, place, project) : await scanAndConfirm($, place) }
+  return { result: await learnRules($, place) }
 }

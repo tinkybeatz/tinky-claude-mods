@@ -65,6 +65,15 @@ for your yes. godmode shows that it is on with its own side pane by default, or 
 label, a hint tag or a band (what waits on you, its tickets, a running try, its agents and shells);
 change it with `/godmode setup`. While godmode's side pane is up, the dispatch panel steps
 aside, and it comes back afterwards.
+Since 0.9.0, setup also asks who gives the last review before a PR merges: a person (godmode's
+reviewer reviews first and posts its findings as a PR comment, then a person approves on
+GitHub; godmode never approves), godmode's reviewer, or no review. It reads your own standing
+rules (your global `CLAUDE.md`, the project's `CLAUDE.md`, `CLAUDE.local.md` and
+`.claude/rules`) first, so a rule of yours against AI attribution wins, and a rule that holds
+commits for your explicit ask becomes one setup question instead of a clash afterwards. Ticket
+rules come from the project's own word first: written rules in the repo or in Jira, then the
+pattern in the team's latest tickets, shown as a few plain sentences to confirm, then your
+answer, with a basic ticket template offered first.
 After a godmode update, `/godmode audit` checks
 each project's saved setup against the new version and the project as it is now, in the
 open session; it changes nothing until you pick the fixes. `/godmode reset` wipes every

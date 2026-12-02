@@ -59,7 +59,7 @@ export type ExtraQuestion = { key: string; question: string; options: string[]; 
 export const QA_KEYS: readonly string[] = ['qa', 'qaHuman', 'qaMode', 'qaAgent', 'qaBotFirst', 'qaWaitStatus', 'qaSignals', 'qaPassStatus', 'qaApprovers']
 
 /** The merge conditions' keys (D77, D78): the list, the approvals it needs and whose count, and the working answers setup asks them by. */
-export const MERGE_KEYS: readonly string[] = ['mergeConditions', 'humanReview', 'humanReviewCount', 'humanReviewers', 'mergeApprovals', 'mergeCi', 'mergeUpToDate', 'ciRequired']
+export const MERGE_KEYS: readonly string[] = ['finalReview', 'mergeConditions', 'humanReview', 'humanReviewCount', 'humanReviewers', 'mergeApprovals', 'mergeCi', 'mergeUpToDate', 'ciRequired']
 
 /**
  * One more round's answers over a setup run's earlier ones. A round that answers the QA flow
@@ -84,6 +84,8 @@ export const FIXED_KEYS: readonly string[] = [
   'storage',
   'tracker',
   'attribution',
+  'commitWrites',
+  'commitWritesSince',
   ...QA_KEYS,
   ...JIRA_KEYS,
   'indicator',
@@ -110,7 +112,7 @@ export const isGitHubHost = (facts: ScanFacts, answers: Readonly<Record<string, 
  * Answers that stay one person's (D61), even when the setup agent passes them. The Jira
  * server is one: each person's session names its Atlassian connector its own way.
  */
-export const PERSONAL_KEYS: readonly string[] = ['care', 'prApproval', 'attribution', 'autoMerge', 'agentCap', 'fixRoundLimit', 'indicator', 'trackerAccount', 'jiraServer']
+export const PERSONAL_KEYS: readonly string[] = ['care', 'prApproval', 'attribution', 'commitWrites', 'commitWritesSince', 'autoMerge', 'agentCap', 'fixRoundLimit', 'indicator', 'trackerAccount', 'jiraServer']
 
 export const isPersonalKey = (key: string) => PERSONAL_KEYS.includes(key)
 
@@ -168,6 +170,67 @@ export const APPROVALS_QUESTION: Question = {
         ]
       : [],
 }
+
+/** Whose approval counts as the last review, when a person gives it (D77, D79). */
+const REVIEWERS_QUESTION: Question = {
+  key: 'humanReviewers',
+  header: 'Reviewers',
+  question: 'Whose approval counts: anyone but the author, or named people? Type GitHub logins, or a team as org/team, under Other.',
+  choices: [
+    { label: 'Anyone', value: '' },
+    { label: 'Decide later', value: '' },
+  ],
+  half: 'shared',
+  freeText: text => ({ humanReviewers: text.trim() }),
+}
+
+/** How many approvals a person's review takes, when branch protection does not say (D79). */
+const REVIEW_COUNT_QUESTION: Question = {
+  key: 'mergeApprovals',
+  header: 'Approvals',
+  question: 'How many approvals from people other than the author does a PR need? Pick one, or type another number under Other.',
+  choices: [
+    { label: '1 approval', value: 1 },
+    { label: '2 approvals', value: 2 },
+  ],
+  half: 'shared',
+  freeText: text => ({ mergeApprovals: text.trim() }),
+}
+
+/**
+ * Who gives the last review before a PR merges (D79), asked in every full setup. A person:
+ * godmode's reviewer reviews first and posts its findings on the PR, fix rounds run until it is
+ * clean, then a person approves on GitHub; godmode never approves. `protectionCount`, when branch
+ * protection gave it, settles how many approvals, so only whose is asked.
+ */
+export const reviewQuestion = (protectionCount?: number): Question => ({
+  key: 'finalReview',
+  header: 'Code review',
+  question:
+    'Who gives the last review before a PR merges? A person: godmode\'s reviewer reviews first and posts its findings as a PR comment, then a person approves on GitHub (godmode never approves). godmode\'s reviewer: its clean review is the last one. No review: PRs merge without one.',
+  choices: [
+    { label: 'A person approves', value: 'person' },
+    { label: 'godmode\'s reviewer', value: 'godmode' },
+    { label: 'No review', value: 'none' },
+  ],
+  half: 'shared',
+  followUps: answers => (answers.finalReview === 'person' ? [...(protectionCount !== undefined && protectionCount >= 1 ? [] : [REVIEW_COUNT_QUESTION]), REVIEWERS_QUESTION] : []),
+})
+
+/**
+ * Whether godmode's agents commit, push and open draft PRs once the person says go (D79), asked
+ * when their own rules hold those writes for an explicit ask. `where` names the rule's file.
+ */
+export const commitWritesQuestion = (where?: string): Question => ({
+  key: 'commitWrites',
+  header: 'Commits',
+  question: `${where === undefined ? 'Your own rules may hold commits for your ask.' : `Your own rules (${where}) say no commits, pushes or PR writes without your explicit ask.`} In this project, may godmode's agents commit, push and open draft PRs once you say go on a ticket, or should godmode ask you before each one?`,
+  choices: [
+    { label: 'Yes once I say go', value: 'on-go' },
+    { label: 'Ask me each time', value: 'ask' },
+  ],
+  half: 'personal',
+})
 
 /** Green CI before a merge (D78): asked only when the person changes it; the scan settles it otherwise. */
 export const CI_QUESTION: Question = {

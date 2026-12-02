@@ -1,5 +1,5 @@
 import type { ScanFacts } from '../types'
-import { careOf, conditionIdsOf, conditionsAnswer, PROJECT_RULES_FILE, whoOf, workingAnswersOf } from './project-rules'
+import { careOf, conditionIdsOf, conditionsAnswer, finalReviewIn, finalReviewOf, PROJECT_RULES_FILE, whoOf, workingAnswersOf } from './project-rules'
 import {
   AGENT_CAP,
   APPROVALS_QUESTION,
@@ -7,6 +7,7 @@ import {
   AUTO_MERGE,
   CARE_QUESTION,
   CI_QUESTION,
+  commitWritesQuestion,
   FIX_ROUNDS,
   gapQuestions,
   hostQuestion,
@@ -17,6 +18,7 @@ import {
   peopleQaQuestion,
   QA_AGENT_QUESTION,
   QA_KEYS,
+  reviewQuestion,
   TRACKER,
   UNRECORDED_KEYS,
   WHO_QUESTION,
@@ -53,8 +55,14 @@ const TOPICS = {
   start: { keys: ['who', 'care', 'prApproval'], questions: () => [WHO_QUESTION, CARE_QUESTION] },
   who: { keys: ['who'], questions: () => [WHO_QUESTION] },
   care: { keys: ['care', 'prApproval'], questions: () => [CARE_QUESTION] },
-  // The project's merge conditions (D77, D78): approvals from others and green CI; QA's part is the qa topic's.
-  merging: { keys: MERGE_KEYS, questions: () => [APPROVALS_QUESTION, CI_QUESTION] },
+  // The project's merge conditions (D77, D78, D79): who gives the last review and green CI; QA's part is the qa topic's.
+  merging: { keys: MERGE_KEYS, questions: () => [reviewQuestion(), CI_QUESTION] },
+  // Who gives the last review before a merge (D79), and how many approvals and whose when a person does.
+  review: { keys: ['finalReview', 'humanReviewers', 'humanReviewCount'], questions: () => [reviewQuestion()] },
+  // How many approvals from others, kept for a person who asks for the number alone.
+  approvals: { keys: ['humanReviewers', 'humanReviewCount'], questions: () => [APPROVALS_QUESTION] },
+  // Whether godmode's agents commit, push and open draft PRs once the person says go, or ask each time (D79).
+  commits: { keys: ['commitWrites', 'commitWritesSince'], questions: () => [commitWritesQuestion()] },
   attribution: { keys: ['attribution'], questions: () => [ATTRIBUTION] },
   qa: { keys: QA_KEYS, questions: facts => [peopleQaQuestion(facts), QA_AGENT_QUESTION] },
   indicator: { keys: ['indicator'], questions: () => [INDICATOR] },
@@ -79,7 +87,7 @@ const FULL_SETUP: readonly ChangeTopic[] = ['start', 'merging', 'autoMerge', 'tr
 
 /** The topic names the PM may pass, for its brief and for a refusal. */
 export const TOPIC_HELP =
-  'start (who works on the project and how careful godmode is, together), who, care (whether godmode asks before risky actions), merging (the project\'s merge conditions: approvals from others, green CI), autoMerge (whether godmode merges on its own once they hold), tickets (the Jira ticket-filing rules, rescanned or explained, through ticket_rules), attribution, indicator, agentCap, fixRoundLimit (the person\'s own); tracker, jira (the Jira questions again: server, site, project, statuses), qa (the QA mode and what it leads to), gitHost (the team\'s); all (every setup question but storage); update (only what is new since the note\'s godmode version); check (checks every saved answer against Jira, GitHub and package.json, saves what godmode repaired, and asks again what does not hold)'
+  'start (who works on the project and how careful godmode is, together), who, care (whether godmode asks before risky actions), merging (the project\'s merge conditions: who gives the last review, green CI), review (who gives the last review before a merge: a person on GitHub, godmode\'s reviewer, or none), approvals (how many approvals from others, and whose), commits (whether godmode\'s agents commit, push and open draft PRs once the person says go, or ask each time; the person\'s own), autoMerge (whether godmode merges on its own once they hold), tickets (the Jira ticket-filing rules, rescanned or explained, through ticket_rules), attribution, indicator, agentCap, fixRoundLimit (the person\'s own); tracker, jira (the Jira questions again: server, site, project, statuses), qa (the QA mode and what it leads to), gitHost (the team\'s); all (every setup question but storage); update (only what is new since the note\'s godmode version); check (checks every saved answer against Jira, GitHub and package.json, saves what godmode repaired, and asks again what does not hold)'
 
 /** The note's keys only a topic's questions may set: `setup_finish`'s free `answers` may not. */
 export const OWNED_KEYS: readonly string[] = [...new Set([...Object.values(TOPICS).flatMap(topic => topic.keys), ...UNRECORDED_KEYS])]
@@ -111,6 +119,12 @@ export const NEW_QUESTIONS: readonly NewQuestions[] = [
     topic: 'start',
     what: 'two questions, who works on the project and how careful godmode is, with your old answers (merging, approvals, code review, QA) mapped onto the project\'s own rules and shown for your yes',
     isMissing: answers => answers.who === undefined || answers.care === undefined,
+  },
+  {
+    after: '0.8.3',
+    topic: 'review',
+    what: 'who gives the last review before a PR merges: a person approving on GitHub after godmode\'s reviewer posts its findings, godmode\'s reviewer, or no review',
+    isMissing: answers => finalReviewIn(answers.finalReview) === undefined,
   },
 ]
 
@@ -195,6 +209,8 @@ export const suggestionsOf = (answers: Readonly<Record<string, Answer>>): Record
     const isFree = answers.autoMerge === true && answers.prApproval === 'when-passed'
     suggestions.care = { value: isFree ? 'not-careful' : careOf(answers), mark: 'suggested' }
   }
+  // A note from before D79: who gave the last review, read from its merge conditions.
+  if (finalReviewIn(answers.finalReview) === undefined) suggestions.finalReview = { value: finalReviewOf(answers), mark: 'suggested' }
   if (answers.qaMode === undefined && answers.qa === undefined) return suggestions
   const mark = answers.qaMode === undefined ? ('suggested' as const) : ('current' as const)
   const mode = qaModeOf(answers)

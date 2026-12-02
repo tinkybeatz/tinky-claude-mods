@@ -25,6 +25,15 @@ proven first on a repo set up by hand.
 
 ## Status (2026-11-16)
 
+- 0.9.0 (2026-12-02), setup from the project's own word (D79): ticket rules come from written
+  rules in the repo or in Jira first, then the pattern in the team's latest tickets (everyone's,
+  shown as a few plain sentences to confirm), then the person, godmode's basic ticket template
+  offered first, or no rules; setup reads the person's own standing rules before its summary,
+  so a rule against AI attribution wins and a rule holding commits for their ask becomes one
+  question (agents commit once they say go, dated, or a dialog before each commit, push or PR);
+  and setup asks who gives the last review before a merge (a person, godmode's reviewer, or
+  none), with godmode's agents never approving nor submitting a GitHub review where a person
+  does. Not yet run live.
 - 0.8.3 (2026-11-23), the PM starts on its own: a `/godmode` command whose answer leaves the
   PM instructions (switch-on into setup, coding or change-setup, `/godmode setup`, an
   `/godmode audit` with findings, leaving a change-setup) starts the PM's turn with one short

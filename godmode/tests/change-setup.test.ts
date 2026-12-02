@@ -464,7 +464,7 @@ test('migration: a 0.7.x note is offered Who and Care, its old answers mapped on
 test('change-setup: "Change something" at the save keeps the round, and the next round adds to it', async ($, on) => {
   const world = makeWorld({ pluginVersion: '0.8.0' })
   await setUpProject(world, { sharedAnswers: { tracker: 'none', qaMode: 'none', who: 'alone', mergeConditions: 'none' }, personalAnswers: { care: 'careful', attribution: false } })
-  const person = mount(on, world, { 'Save setup': ['Change something', 'Save'], Approvals: '1 approval', CI: 'Yes' })
+  const person = mount(on, world, { 'Save setup': ['Change something', 'Save'], 'Code review': 'A person approves', Approvals: '1 approval', CI: 'Yes' })
 
   await godmode($, 'setup')
   resultOf(await call($, 'setup_questionnaire', { change: ['merging'] }))
@@ -473,8 +473,9 @@ test('change-setup: "Change something" at the save keeps the round, and the next
   resultOf(await call($, 'setup_questionnaire', { change: ['autoMerge'] }))
   resultOf(await call($, 'setup_finish'))
 
-  expect(person.asked).toEqual(['Approvals', 'Reviewers', 'CI', 'Save setup', 'Merging', 'Save setup'])
-  expect(sharedNote(world).answers).toMatchObject({ mergeConditions: 'approvals,ci', humanReviewCount: 1 })
+  expect(person.asked).toEqual(['Code review', 'Approvals', 'Reviewers', 'CI', 'Save setup', 'Merging', 'Save setup'])
+  expect(person.offered['Code review']?.[0]).toBe('godmode\'s reviewer (suggested)')
+  expect(sharedNote(world).answers).toMatchObject({ finalReview: 'person', mergeConditions: 'approvals,ci', humanReviewCount: 1 })
 })
 
 test('a count typed in words is asked again with the reason, never dropped', async ($, on) => {

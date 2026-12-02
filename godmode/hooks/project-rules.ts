@@ -22,6 +22,22 @@ export const CARE = ['careful', 'not-careful'] as const
 
 export type Care = (typeof CARE)[number]
 
+/**
+ * Who gives the last review before a PR merges (D79): a person approving on GitHub, after
+ * godmode's reviewer has reviewed and posted its findings; godmode's own reviewer; or no one.
+ */
+export const FINAL_REVIEWS = ['person', 'godmode', 'none'] as const
+
+export type FinalReview = (typeof FINAL_REVIEWS)[number]
+
+/** A recorded final-review answer, or undefined when it names none. */
+export const finalReviewIn = (value: Answer | undefined): FinalReview | undefined => FINAL_REVIEWS.find(review => review === value)
+
+/** Whether commits, pushes and PRs wait for the person (D79): `on-go` once they say go on a ticket, `ask` before each one. */
+export const COMMIT_WRITES = ['on-go', 'ask'] as const
+
+export type CommitWrites = (typeof COMMIT_WRITES)[number]
+
 /** The merge conditions a project can set (D78); the list can be empty. */
 export const MERGE_CONDITION_IDS = ['approvals', 'ci', 'up-to-date', 'qa'] as const
 
@@ -83,6 +99,29 @@ export const mergeConditionsOf = (answers: Readonly<Record<string, Answer>>): Me
     return { kind: id }
   })
 
+/**
+ * Who gives the last review before a merge (D79): the recorded answer; a note from before it
+ * reads as a person when it asks for approvals from others, as no review when godmode's merge
+ * gate is off, and as godmode's reviewer otherwise.
+ */
+export const finalReviewOf = (answers: Readonly<Record<string, Answer>>): FinalReview => {
+  const recorded = finalReviewIn(answers.finalReview)
+  if (recorded !== undefined) return recorded
+  if (conditionIdsOf(answers).includes('approvals')) return 'person'
+  return /^(false|no|off)$/i.test(String(answers.mergeGate ?? '')) ? 'none' : 'godmode'
+}
+
+/** The last review before a merge in plain words, for the summary and the rules file. */
+export const finalReviewWords = (answers: Readonly<Record<string, Answer>>) => {
+  const review = finalReviewOf(answers)
+  if (review === 'none') return 'no review before a merge; godmode reviews its own work only when asked'
+  if (review === 'godmode') return 'godmode\'s reviewer gives the last review: clean at the PR\'s current commit'
+  const approvals = mergeConditionsOf(answers).find((condition): condition is Extract<MergeCondition, { kind: 'approvals' }> => condition.kind === 'approvals')
+  const count = approvals?.count ?? 1
+  const whose = approvals === undefined || approvals.reviewers === '' ? 'someone other than its author' : approvals.reviewers
+  return `godmode's reviewer first, its findings posted on the PR; then ${count} approval${count === 1 ? '' : 's'} from ${whose} on GitHub, never from godmode`
+}
+
 /** How careful godmode is; a note from before D78 kept asking before its controlled actions, so it reads as careful. */
 export const careOf = (answers: Readonly<Record<string, Answer>>): Care => (answers.care === 'not-careful' ? 'not-careful' : 'careful')
 
@@ -132,7 +171,15 @@ export type LiveFacts = {
   mergeMethod?: string
   /** True when recent commits carry AI attribution, false when they have none, undefined with no history. */
   attribution?: boolean
+  /** What the person's own standing rules say about godmode's loop (D79), read before the summary. */
+  standing?: StandingRules
 }
+
+/**
+ * The person's own standing rules that touch godmode's loop (D79): the files read, the one that
+ * forbids AI attribution, and the one that holds commits, pushes or PR writes for an explicit ask.
+ */
+export type StandingRules = { files: string[]; noAttribution?: string; commitGate?: string }
 
 export const NO_LIVE_FACTS: LiveFacts = { protection: { status: 'no-host' }, ci: [] }
 
@@ -140,7 +187,7 @@ export const NO_LIVE_FACTS: LiveFacts = { protection: { status: 'no-host' }, ci:
 // Pre-fill: what the scan and the two answers settle
 
 /** Where a value on the summary came from. */
-export type Source = 'saved' | 'scan' | 'scan: protection' | 'scan: CI' | 'scan: history' | 'scan: UI' | 'alone' | 'with others' | 'careful' | 'not careful' | 'you' | 'default' | '?'
+export type Source = 'saved' | 'scan' | 'scan: protection' | 'scan: CI' | 'scan: history' | 'scan: UI' | 'your rules' | 'alone' | 'with others' | 'careful' | 'not careful' | 'you' | 'default' | '?'
 
 /**
  * The working answers the summary and the questions use, besides the note's own keys:
@@ -176,12 +223,19 @@ export const prefill = (facts: ScanFacts, live: LiveFacts, given: Readonly<Recor
   const protection = live.protection
   const isGitHub = facts.git.host === 'github' || given.gitHost === 'github'
 
-  // Approvals from others: none alone; else what protection asks for, or a question.
-  if (who === 'alone') set('mergeApprovals', 0, 'alone')
-  else if (!isGitHub) set('mergeApprovals', 0, 'scan')
-  else if (protection.status === 'read') set('mergeApprovals', protection.rules.approvals, 'scan: protection')
-  else if (protection.status === 'none' && who === undefined) set('mergeApprovals', 0, 'scan: protection')
-  else ask('mergeApprovals')
+  // The last review before a merge (D79): always asked on GitHub, suggested by protection, then by Who.
+  const required = protection.status === 'read' ? protection.rules.approvals : 0
+  const review = suggestedReview(live, given)
+  if (!isGitHub) set('finalReview', 'godmode', 'scan')
+  else if (finalReviewIn(given.finalReview) === undefined) {
+    values.finalReview = review.value
+    sources.finalReview = review.source
+    open.push('finalReview')
+  }
+  // Approvals from others follow it: a person's approvals as protection counts them (asked when it cannot tell), else what protection still requires.
+  const final = finalReviewIn(given.finalReview) ?? (isGitHub ? review.value : 'godmode')
+  if (final === 'person') set('mergeApprovals', Math.max(1, required), required > 0 ? 'scan: protection' : 'default')
+  else set('mergeApprovals', required, required > 0 ? 'scan: protection' : who === 'alone' ? 'alone' : 'scan')
 
   // CI: what protection requires, else the CI the repo holds; a fact, never asked.
   if (protection.status === 'read' && protection.rules.checks.length > 0) set('mergeCi', true, 'scan: protection')
@@ -196,9 +250,21 @@ export const prefill = (facts: ScanFacts, live: LiveFacts, given: Readonly<Recor
   set('qaAgent', facts.hasUi, 'scan: UI')
 
   set('autoMerge', care === 'not-careful', careSource(care))
-  if (live.attribution !== undefined) set('attribution', live.attribution, 'scan: history')
+  // The person's own rules come before the history's habit (D79).
+  if (live.standing?.noAttribution !== undefined) set('attribution', false, 'your rules')
+  else if (live.attribution !== undefined) set('attribution', live.attribution, 'scan: history')
   else ask('attribution')
+  // Their rule holding commits for an explicit ask is asked here, so nothing clashes after setup (D79).
+  if (live.standing?.commitGate !== undefined) ask('commitWrites')
   return { values, sources, open }
+}
+
+/** The suggested last review (D79): a person where protection asks for approvals or others work here, else godmode's reviewer. */
+export const suggestedReview = (live: LiveFacts, given: Readonly<Record<string, Answer>>): { value: FinalReview; source: Source } => {
+  if (live.protection.status === 'read' && live.protection.rules.approvals > 0) return { value: 'person', source: 'scan: protection' }
+  if (given.who === 'others') return { value: 'person', source: 'with others' }
+  if (given.who === 'alone') return { value: 'godmode', source: 'alone' }
+  return { value: 'godmode', source: 'default' }
 }
 
 /**
@@ -210,7 +276,9 @@ export const toNoteAnswers = (answers: Readonly<Record<string, Answer>>): Record
   for (const [key, value] of Object.entries(answers)) if (!WORKING_KEYS.includes(key) && key !== 'qaHuman') out[key] = value
   const hasWorking = WORKING_KEYS.some(key => key in answers)
   if (!hasWorking) return out
-  const approvals = typeof answers.mergeApprovals === 'number' ? answers.mergeApprovals : (countOf(answers.mergeApprovals) ?? 0)
+  const given = typeof answers.mergeApprovals === 'number' ? answers.mergeApprovals : (countOf(answers.mergeApprovals) ?? 0)
+  // A person giving the last review is at least one approval from someone other than the author (D79).
+  const approvals = finalReviewIn(answers.finalReview) === 'person' ? Math.max(1, given) : given
   const people = answers.qaMode === 'human-pr' || answers.qaMode === 'human-staging' ? answers.qaMode : undefined
   const ids: MergeConditionId[] = [
     ...(approvals >= 1 ? (['approvals'] as const) : []),
@@ -276,7 +344,8 @@ const ticketsText = (answers: Readonly<Record<string, Answer>>, files: AreaFiles
   if (tracker === '') return 'asked next'
   const name = tracker === 'jira' ? `Jira ${textOf(answers.jiraProject) ?? ''}`.trim() : tracker === 'other' ? (textOf(answers.trackerName) ?? 'another tracker') : (TRACKER_WORDS[tracker] ?? tracker)
   if (tracker === 'none') return `${name}; ticket shape in ${files.conventionsDir}/ticket-template.md`
-  return `${name} · ticket rules: ${files.ticketRules ?? 'from your tickets, in ticket-filing.md, shown next'}`
+  const rules = files.ticketRules === 'none' ? 'none, godmode asks where unclear' : (files.ticketRules ?? 'learned next (written rules first, then the team\'s tickets), in ticket-filing.md')
+  return `${name} · ticket rules: ${rules}`
 }
 
 const qaText = (answers: Readonly<Record<string, Answer>>) => {
@@ -285,6 +354,10 @@ const qaText = (answers: Readonly<Record<string, Answer>>) => {
   const agent = answers.qaAgent === undefined ? '' : ` · godmode's QA agent on its own visible changes: ${isTrue(answers.qaAgent) ? 'on' : 'off'}`
   return `${people}${agent}`
 }
+
+/** Commits, pushes and PRs in plain words (D79). */
+export const commitWritesWords = (value: Answer | undefined) =>
+  value === 'ask' ? 'godmode asks you before each commit, push or PR' : value === undefined || value === '' ? 'agents commit, push and open draft PRs once you say go on a ticket' : 'agents commit, push and open draft PRs once you say go on a ticket (your yes, given here)'
 
 /** The risky actions, in the words the summary and the rules file use. */
 export const RISKY_WORDS = 'merge, force-push over pushed work, delete branches or tickets, close or approve PRs, others\' PRs or tickets'
@@ -307,19 +380,21 @@ export const summaryLines = (facts: ScanFacts, answers: Readonly<Record<string, 
     { area: 'Who', text: answers.who === 'others' ? 'with others' : answers.who === 'alone' ? 'alone' : 'not said', source: sourceOf(sources, ['who']) },
     { area: 'Commands', text: commandsText(facts, answers), source: sourceOf(sources, ['stack', 'testCommand', 'startCommand'], 'scan') },
     { area: 'Git', text: `branches off ${base} · ${prs}`, source: sourceOf(sources, ['gitHost'], 'scan') },
+    { area: 'Review', text: finalReviewWords(toNoteAnswers({ ...answers, mergeApprovals: answers.mergeApprovals ?? 0 })), source: sourceOf(sources, ['finalReview']) },
     { area: 'Merging', text: merging, source: sourceOf(sources, ['mergeApprovals', 'mergeCi', 'mergeUpToDate', 'qaMode']) },
     { area: '', text: auto, source: sourceOf(sources, ['autoMerge']) },
     { area: 'QA', text: qaText(answers), source: sourceOf(sources, ['qaMode', 'qaAgent']) },
     { area: 'Tickets', text: ticketsText(answers, files), source: sourceOf(sources, ['tracker']) },
     { area: 'Risky', text: `${RISKY_WORDS} → ${risky}`, source: sourceOf(sources, ['care']) },
     { area: 'Attribution', text: answers.attribution === undefined ? 'asked next' : isTrue(answers.attribution) ? 'commits and PRs may name the AI' : 'no AI attribution', source: sourceOf(sources, ['attribution']) },
+    { area: 'Commits', text: commitWritesWords(answers.commitWrites), source: sourceOf(sources, ['commitWrites'], 'default') },
     {
       area: 'Rules',
       text: `all of this in ${files.conventionsDir}/${PROJECT_RULES_FILE}${files.existing.length === 0 ? '' : `; your own files kept as the rules: ${files.existing.slice(0, 4).join(', ')}${files.existing.length > 4 ? ', ...' : ''}`}`,
       source: 'scan',
     },
   ]
-  if (answers.storage !== undefined || isOpen('storage')) lines.splice(7, 0, { area: 'Storage', text: answers.storage === undefined ? 'asked next' : String(answers.storage), source: sourceOf(sources, ['storage']) })
+  if (answers.storage !== undefined || isOpen('storage')) lines.splice(8, 0, { area: 'Storage', text: answers.storage === undefined ? 'asked next' : String(answers.storage), source: sourceOf(sources, ['storage']) })
   return lines
 }
 
@@ -363,6 +438,10 @@ export const projectRulesText = (answers: Readonly<Record<string, Answer>>, file
     '',
     `- ${who === 'alone' ? 'One person works on this project.' : who === 'others' ? 'Several people work on this project.' : 'Not said.'}`,
     '',
+    '## Review',
+    '',
+    `- ${finalReviewWords(answers)}.`,
+    '',
     '## Merging',
     '',
     `- A PR merges with ${conditions.length === 0 ? 'no conditions of the project\'s' : conditions.map(conditionWords).join(', ')}. Each is checked live on every PR, whoever made it.`,
@@ -377,7 +456,7 @@ export const projectRulesText = (answers: Readonly<Record<string, Answer>>, file
     '## Tickets',
     '',
     `- ${tracker === 'jira' ? `Jira, project ${textOf(answers.jiraProject) ?? '(not set)'}.` : tracker === 'other' ? `${textOf(answers.trackerName) ?? 'Another tracker'}, mirrored by hand.` : 'Markdown tickets kept by godmode.'}`,
-    ...(files.ticketRules === undefined ? [] : [`- How tickets are filed: ${files.ticketRules}.`]),
+    ...(files.ticketRules === undefined ? [] : [files.ticketRules === 'none' ? '- Tickets are filed with no fixed rules; godmode asks where a ticket goes when it is not clear.' : `- How tickets are filed: ${files.ticketRules}.`]),
     '',
     '## Git and PRs',
     '',

@@ -68,7 +68,9 @@ It counts only at the PR's commit at that moment, so record it last, after every
 Then post the full review: on a PR host, as a PR comment
 (`gh pr comment <n> --body-file <file>`, the file in the temporary folder); otherwise
 with `mcp__godmode__ticket_comment` on the ticket. Number the findings across the review
-so the PM can say "fix 2 and 4".
+so the PM can say "fix 2 and 4". Never submit it as a GitHub review (`gh pr review`):
+where a person gives the last review, a review from godmode would stand in for theirs,
+and godmode refuses it.
 
 ## Re-reviews
 

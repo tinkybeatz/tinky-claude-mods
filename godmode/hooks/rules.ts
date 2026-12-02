@@ -1,7 +1,7 @@
 import type { ReviewRule } from './code-review'
 import { prNumberOf } from './host'
-import { autoMergeOf, careOf, mergeConditionsOf } from './project-rules'
-import type { Care, MergeCondition } from './project-rules'
+import { autoMergeOf, careOf, COMMIT_WRITES, finalReviewOf, mergeConditionsOf } from './project-rules'
+import type { Care, CommitWrites, FinalReview, MergeCondition } from './project-rules'
 import { qaModeOf } from './role'
 import type { QaMode } from './role'
 import { effectiveModel, MODEL_RANK } from './storage'
@@ -131,6 +131,10 @@ export type LoopSettings = {
   mergeConditions: readonly MergeCondition[]
   /** The approvals merge condition, when the project has one (D77): the per-prompt review lines read it. */
   humanReview?: ReviewRule
+  /** Who gives the last review before a merge (D79): a person (godmode never approves), godmode's reviewer, or none. */
+  finalReview: FinalReview
+  /** Commits, pushes and PRs (D79): once the person says go (their yes given in setup, `since` when), before each one (`ask`), or as godmode's loop does with no rule of theirs. */
+  commitWrites?: { mode: CommitWrites; since?: string }
   /** False blocks commit messages and PR texts that carry AI attribution (D15). */
   isAttributionAllowed: boolean
   /** godmode merges on its own once the merge conditions hold (D78); else it waits for the person's "merge". */
@@ -219,11 +223,16 @@ export const settingsOf = (answers: Readonly<Record<string, Answer>>): LoopSetti
   const tools = textOf(answers[SETTING.mainThreadTools])
   const mergeConditions = mergeConditionsOf(answers)
   const approvals = mergeConditions.find(condition => condition.kind === 'approvals')
+  const finalReview = finalReviewOf(answers)
+  const commitWrites = COMMIT_WRITES.find(mode => mode === answers.commitWrites)
+  const since = textOf(answers.commitWritesSince)
   // A note's old `permissions` preset (D18) and `prApproval` (D74) are no longer read: approving is a risky action (D78).
   return {
     care: careOf(answers),
     mergeConditions,
     ...(approvals === undefined ? {} : { humanReview: { count: approvals.count, reviewers: approvals.reviewers } }),
+    finalReview,
+    ...(commitWrites === undefined ? {} : { commitWrites: { mode: commitWrites, ...(since === undefined ? {} : { since }) } }),
     isAttributionAllowed: booleanOf(answers[SETTING.attribution], true),
     isAutoMergeOn: autoMergeOf(answers),
     agentCap: Math.floor(numberOf(answers[SETTING.agentCap], 5, 1)),
@@ -231,7 +240,8 @@ export const settingsOf = (answers: Readonly<Record<string, Answer>>): LoopSetti
     mainThreadReadLimit: Math.floor(numberOf(answers[SETTING.mainThreadReadLimit], 2, 0)),
     mainThreadTools: tools === undefined ? [] : tools.split(',').map(tool => tool.trim()).filter(tool => tool !== ''),
     isDraftsOnly: booleanOf(answers[SETTING.draftsOnly], true),
-    isMergeGateOn: booleanOf(answers[SETTING.mergeGate], true),
+    // No review before a merge (D79): godmode's own review is neither required nor started.
+    isMergeGateOn: booleanOf(answers[SETTING.mergeGate], finalReview !== 'none'),
     qaMode: qaModeOf(answers),
     isQaBotFirst: booleanOf(answers.qaBotFirst, false),
     fixRoundLimit: Math.floor(numberOf(answers[SETTING.fixRoundLimit], 3, 1)),
@@ -239,7 +249,7 @@ export const settingsOf = (answers: Readonly<Record<string, Answer>>): LoopSetti
     contentionRefreshMs: numberOf(answers[SETTING.contentionRefreshSeconds], 60, 0) * 1000,
     isWorktreeGuardOn: booleanOf(answers[SETTING.worktreeGuard], true),
     requiresReadyTicket: booleanOf(answers[SETTING.requireReadyTicket], true),
-    isReviewStartOn: booleanOf(answers[SETTING.reviewStart], true),
+    isReviewStartOn: booleanOf(answers[SETTING.reviewStart], finalReview !== 'none'),
     verdictFromReviewerOnly: booleanOf(answers[SETTING.verdictFromReviewerOnly], true),
     worktreeFolder: textOf(answers[SETTING.worktreeFolder]),
     baseBranch: textOf(answers[SETTING.baseBranch]),

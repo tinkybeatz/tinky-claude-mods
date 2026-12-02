@@ -32,7 +32,7 @@ import { jiraOwnership, jiraStatusOf } from './jira'
 import { checkMergeConditions, heldLine, missingLine, readPrView, ticketKeyIn } from './merge-check'
 import type { ConditionCheck, PrView } from './merge-check'
 import { conditionWords } from './project-rules'
-import { qaSignalsOf } from './role'
+import { commitWritesLine, qaSignalsOf } from './role'
 import { readNote } from './storage'
 import type { Answer, NoteLookup, Project } from './storage'
 import { indicatorOf } from './indicator'
@@ -1039,6 +1039,50 @@ async function projectRuleRefusal($: EngineInterface, context: LoopContext, step
   return undefined
 }
 
+/**
+ * The last review is a person's (D79): godmode's agents never approve a PR nor submit a GitHub
+ * review; their findings go on the PR as a comment. The main thread's approval is the person's
+ * own, from their account: under "careful" the risky-action ask covers it, and under "not
+ * careful" godmode asks them here, since it is the review the project waits for.
+ */
+async function reviewRuleRefusal($: EngineInterface, context: LoopContext, step: ShellStep, isMain: boolean) {
+  if (context.settings.finalReview !== 'person') return undefined
+  const isApproval = step.action === 'pr-approve' || (step.isApi === true && step.action === 'host-write' && step.endpoint !== undefined && /\/pulls\/\d+\/reviews/.test(step.endpoint))
+  if (!isMain && (isApproval || step.verb === 'gh pr review')) {
+    return 'In this project a person gives the last review before a merge, so godmode\'s agents never approve a PR or submit a GitHub review. Post your findings as a PR comment (`gh pr comment <n> --body-file <file>`) instead. Nothing ran.'
+  }
+  if (!isMain || !isApproval || context.settings.care === 'careful') return undefined
+  const target = step.pr === undefined ? 'this PR' : `PR #${step.pr}`
+  let answer: string | undefined
+  try {
+    answer = await $.ui.ask(`Approve ${target}? The approval comes from your GitHub account and counts as the person's review this project waits for before a merge.`, { options: ['Approve it', 'Not now'], header: 'Approve' })
+  } catch {
+    answer = undefined
+  }
+  return answer === 'Approve it' ? undefined : `The person did not approve ${target} just now: in this project the last review is theirs to give. Nothing ran.`
+}
+
+/** The writes the person's "ask me each time" holds (D79): commits, pushes and opening a PR. */
+const isHeldWrite = (step: ShellStep) => step.verb === 'git commit' || step.action === 'push' || step.action === 'force-push' || step.action === 'pr-open'
+
+/**
+ * Commits, pushes and PRs when the person asked to be asked each time (D79): godmode shows them
+ * the command in its dialog before it runs, whoever runs it; "not now", or nobody to ask, stops it.
+ */
+async function commitAskRefusal($: EngineInterface, context: LoopContext, step: ShellStep, command: string, agent: DispatchedAgent | undefined) {
+  if (context.settings.commitWrites?.mode !== 'ask' || !isHeldWrite(step)) return undefined
+  const who = agent === undefined ? 'The PM' : `godmode's ${agent.role} agent${agent.ticket === undefined ? '' : ` on ${agent.ticket}`}`
+  const shown = command.replace(/\s+/g, ' ').trim()
+  let answer: string | undefined
+  try {
+    answer = await $.ui.ask(`${who} wants to run \`${shown.length > 160 ? `${shown.slice(0, 157)}...` : shown}\`. You asked to be asked before each commit, push or PR. Run it?`, { options: ['Run it', 'Not now'], header: 'Commit' })
+  } catch {
+    answer = undefined
+  }
+  if (answer === 'Run it') return undefined
+  return `The person did not allow \`${step.verb}\` just now: in this project they are asked before each commit, push or PR. Stop here and report the change to the PM, who asks them when to commit. Nothing ran.`
+}
+
 /** Why a dev agent's edit is refused: outside its worktree (D38), or a file another open PR holds (D48). */
 async function devEditRefusal($: EngineInterface, cache: LoopCache, context: LoopContext, agent: DispatchedAgent, path: string) {
   const { settings } = context
@@ -1126,7 +1170,7 @@ export async function decideToolCall($: EngineInterface, cache: LoopCache, e: To
   if (input.tool === 'Bash' && typeof input.command === 'string') {
     const command = input.command
     for (const step of classifyShell(command)) {
-      const refusal = await projectRuleRefusal($, context, step, command)
+      const refusal = (await projectRuleRefusal($, context, step, command)) ?? (await reviewRuleRefusal($, context, step, isMain)) ?? (await commitAskRefusal($, context, step, command, agent))
       if (refusal !== undefined) return { deny: refusal }
       const isMerge = step.action === 'pr-merge' && step.isUndo !== true
       if ((isMerge || (step.action === 'pr-ready' && step.isUndo !== true)) && step.pr === undefined) return { deny: unnamedPrRefusal(step) }
@@ -1449,7 +1493,7 @@ export const conventionsBrief = (context: Pick<LoopContext, 'project' | 'note'>)
 }
 
 /** What godmode adds to a dev agent's brief: its ticket, worktree, and the files other PRs hold (D38, D47). */
-export const devBrief = (ticket: { id: string; title: string }, worktree: string, branch: string, held: readonly PullRequest[] | undefined, unlisted?: string) => {
+export const devBrief = (ticket: { id: string; title: string }, worktree: string, branch: string, held: readonly PullRequest[] | undefined, unlisted?: string, writes?: LoopSettings['commitWrites']) => {
   const lines = [
     '---',
     'From godmode (added to this brief by the mod):',
@@ -1470,6 +1514,8 @@ export const devBrief = (ticket: { id: string; title: string }, worktree: string
   lines.push(
     '- When the work is done, push the branch and open the PR as a draft (`gh pr create --draft`), then stop and report its link: the review starts from there.',
   )
+  const authorised = commitWritesLine(writes)
+  if (authorised !== undefined) lines.push(`- ${authorised}`)
   return lines.join('\n')
 }
 
@@ -1525,7 +1571,7 @@ async function planDevSpawn($: EngineInterface, cache: LoopCache, context: LoopC
   return {
     input: {
       ...e,
-      prompt: [e.prompt, devBrief(ticket, worktree, branch, held, unlisted), conventions].filter(part => part !== undefined).join('\n\n'),
+      prompt: [e.prompt, devBrief(ticket, worktree, branch, held, unlisted, settings.commitWrites), conventions].filter(part => part !== undefined).join('\n\n'),
       cwd: worktree,
     },
     record: { role: 'dev', ticket: ticket.id, worktree, branch, name: e.name },

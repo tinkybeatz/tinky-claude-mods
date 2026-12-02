@@ -5,15 +5,17 @@ import type { On } from 'claude-code'
 import { pendingUpdates } from '../hooks/change-setup'
 import type { Answer } from '../hooks/storage'
 import { plainError } from '../hooks/jira'
+import { filingSectionIn, summaryLinesOf } from '../hooks/ticket-rules'
 import { makeJira, mountJira, RUNNER_SERVER, SERVER, TOO_LARGE_TEXT } from './jira-world'
 import type { FakeJira } from './jira-world'
 import { makeWorld, mountWorld, REPO, setUpProject } from './world'
 import type { World } from './world'
 
 /*
- * The ticket-filing rules (D74, D76): a checklist of the decisions godmode makes when it
- * files a ticket, answered from the person's own tickets first, the team's where theirs say
- * nothing, and "?" where nothing does. Board data is messy on purpose.
+ * The ticket-filing rules (D74, D76, D79): a checklist of the decisions godmode makes when it
+ * files a ticket, learned from the project's written rules first, then from the pattern in the
+ * team's latest tickets, then from the person, godmode's basic template offered first; "?" where
+ * nothing settles an item. Board data is messy on purpose.
  */
 
 const SITE = '0c5e2f7a-1d3b-4e8f-9a6c-2b7d4e1f3a90'
@@ -93,16 +95,15 @@ const shared = (world: World) => JSON.parse(world.files.get(SHARED) ?? 'null') a
 /** A set-up project on the PROD board, at godmode 0.7.0. */
 const onProd = async (world: World, server = SERVER) => setUpProject(world, { sharedAnswers: ON_PROD, personalAnswers: { jiraServer: server, prApproval: 'ask' } })
 
-
 /**
  * The live shape (the "Atlassian MCP" server, `{ issues: { nodes } }`, custom fields under
- * `customFields` by label): the person's own bugs go in the next cooldown sprint with a
- * "P3 - " prefix, a dev team, a priority field and a description template; their stories
- * sit in the backlog under an epic; only the team's tickets show chores.
+ * `customFields` by label): bugs go in the next cycle's sprint with a "P3 - " prefix, a dev team,
+ * a priority field and a description template; stories sit in the backlog under an epic; chores
+ * come from a teammate. Everyone's tickets count alike (D79).
  */
 const liveBoard = (overrides: Partial<FakeJira> = {}) => {
   const jira = makeJira({ flavour: 'runner', isNodes: true, projects: [{ key: 'PROD', name: 'Product' }], account: 'acc-me', ...overrides })
-  const sprint = [{ id: 2237, name: 'Web - Cooldown 12.2', state: 'future' }]
+  const sprint = [{ id: 2237, name: 'Web - Cycle 7.2', state: 'future' }]
   const add = (number: number, fields: Partial<Parameters<typeof jira.issues.set>[1]>) =>
     jira.issues.set(`PROD-${number}`, { key: `PROD-${number}`, summary: `Issue ${number}`, status: 'To Do', ...fields })
   for (const number of [48, 49, 50, 51, 52]) {
@@ -115,67 +116,140 @@ const liveBoard = (overrides: Partial<FakeJira> = {}) => {
       custom: { Sprint: sprint, 'Dev Team': { value: 'Squad A' }, 'Bug Priority': { value: 'P3' }, 'Impact Analysis': 'Impact: <describe the customer impact>' },
     })
   }
-  for (const number of [5760, 5761, 5762]) add(number, { type: 'Story', summary: `Feature ${number}`, creator: 'acc-me', parent: { key: 'PROD-2', type: 'Epic' }, custom: { 'Dev Team': { value: 'Squad A' } } })
-  // The team's: chores, and noise the checklist must not count.
-  for (const number of [6001, 6002]) add(number, { type: 'Task', summary: `Chore ${number}`, creator: 'acc-sam' })
-  for (const number of [6003, 6004, 6005, 6006]) add(number, { type: 'Finding', summary: `Finding ${number}`, creator: 'acc-sam' })
+  for (const number of [60, 61, 62]) add(number, { type: 'Story', summary: `Feature ${number}`, creator: 'acc-sam', parent: { key: 'PROD-2', type: 'Epic' }, custom: { 'Dev Team': { value: 'Squad A' } } })
+  // Chores, and noise the checklist must not count.
+  for (const number of [70, 71]) add(number, { type: 'Task', summary: `Chore ${number}`, creator: 'acc-sam' })
+  for (const number of [80, 81, 82, 83]) add(number, { type: 'Finding', summary: `Finding ${number}`, creator: 'acc-sam' })
   return jira
 }
 
 /** Whether a line counts issue types across the board, as the old scan did. */
 const isNoise = (line: string) => /\b\d+ of \d+\. Goes to\b|: \d+ of \d+\.$|Finding/.test(line)
 
-test('the live shape: sprint, fields and templates under customFields are read from the person\'s own tickets, one line per log, and no type counts', async ($, on) => {
+test('the team\'s pattern is shown as a few plain sentences, one per issue type, and the full checklist goes in the file', async ($, on) => {
   const world = makeWorld({ pluginVersion: '0.7.0' })
   await onProd(world, RUNNER_SERVER)
-  const person = mount(on, world, liveBoard(), { 'Ticket rules': ['Scan my tickets, then I confirm', 'Looks right', 'Sub-task', 'Leave it out'] })
+  const person = mount(on, world, liveBoard(), { 'Ticket rules': ['Yes', 'Sub-task', 'Leave it out'] })
   await godmode($, 'setup')
 
   const saved = resultOf(await call($, 'ticket_rules'))
-  const shown = person.logs.join('\n')
 
   expect(person.logs.every(line => !line.includes('\n'))).toBe(true)
-  expect(person.logs[0]).toBe('How you file tickets in PROD, read from 8 of your latest tickets:')
-  expect(shown).toContain('- Bug: Bug (from 5 of your tickets)')
-  expect(shown).toContain('- Feature or change: Story (from 3 of your tickets)')
-  expect(shown).toContain('- Chore or maintenance: Task (from 2 of the team\'s tickets; none of yours settle it)')
-  expect(shown).toContain('- Piece of a bigger item: ?')
-  expect(person.logs[1]).toBe('Issue type:')
-  expect(shown).toContain('- Bug: the next sprint, named like "Web - Cooldown <n>.<n>" (e.g. "Web - Cooldown 12.2") (from 5 of your tickets)')
-  expect(shown).toContain('- Story: the backlog (from 3 of your tickets)')
-  expect(shown).toContain('Parent:\n- Bug: an Epic; ask the person which one each time (from 5 of your tickets)')
-  expect(shown).toContain('- Assignee: you, unless you say otherwise')
-  expect(shown).toContain('- Bug: Dev Team = Squad A (habit, 5 of 5); Bug Priority = P3 (habit, 5 of 5); fill or leave: Impact Analysis (template text)')
-  expect(shown).toContain('- Bug: starts "P<n> - " (from 5 of your tickets)')
-  expect(shown).toContain('- Bug: Description: Repro steps, Observed, Expected (from 5 of your tickets)')
-  expect(shown).toContain('- Task: none (from 2 of the team\'s tickets; none of yours settle it)')
-  expect(person.logs.some(isNoise)).toBe(false)
-  // The "?" item is asked, and the answer saved under its heading.
-  expect(person.texts).toContain('Which issue type does a piece of a bigger item get? Type it under Other.')
+  expect(person.logs).toEqual([
+    'How tickets are filed in PROD, read from the team\'s latest 14 tickets:',
+    'Bugs: Bug, in the next sprint (named like "Web - Cycle <n>.<n>"), under an Epic you pick, Dev Team Squad A, Bug Priority P3, Impact Analysis to fill in, title starts "P<n> - ", description with Repro steps / Observed / Expected.',
+    'Features and changes: Story, in the backlog, under an Epic you pick, Dev Team Squad A.',
+    'Chores: Task, in the backlog, no parent.',
+    'Assignee: you, unless you say otherwise.',
+    'Asked next: issue type for piece of a bigger item; title for Task; description for Task.',
+    'Every detail goes in docs/conventions/ticket-filing.md.',
+  ])
+  expect(person.texts[0]).toBe('Is this how tickets are filed in PROD? Items "asked next" come right after.')
+  expect(person.texts[1]).toBe('Which issue type does a piece of a bigger item get? Type it under Other.')
   expect(saved).toContain('Saved docs/conventions/ticket-filing.md')
   const file = world.files.get(RULES) ?? ''
-  expect(file).toContain('## Issue type')
   expect(file).toContain('- Piece of a bigger item: Sub-task (your answer)')
-  expect(file).toContain('## Placement')
+  expect(file).toContain('- Bug: the next sprint, named like "Web - Cycle <n>.<n>" (e.g. "Web - Cycle 7.2") (from 5 tickets)')
+  expect(file).toContain('- Bug: Dev Team = Squad A (habit, 5 of 5); Bug Priority = P3 (habit, 5 of 5); fill or leave: Impact Analysis (template text) (from 5 tickets)')
+  expect(file).toContain('- Chore or maintenance: Task (from 2 tickets)')
   expect(file.split('\n').some(isNoise)).toBe(false)
+  // Everyone's tickets are read in one search, never the person's own first.
+  expect(person.logs.some(line => /your (own )?tickets/.test(line))).toBe(false)
 })
 
-test('with no tickets of their own, the person sees the team\'s answers, each saying so', async ($, on) => {
+test('written rules in the repo win: the issue template goes to the model to write up, nothing is asked, and the summary is shown before the save', async ($, on) => {
   const world = makeWorld({ pluginVersion: '0.7.0' })
   await onProd(world, RUNNER_SERVER)
-  const person = mount(on, world, liveBoard({ account: 'acc-nobody' }), { 'Ticket rules': ['Scan my tickets, then I confirm', 'Looks right', 'Leave it out'] })
+  world.files.set(`${REPO}/.github/ISSUE_TEMPLATE/bug_report.md`, '---\nname: Bug report\n---\n## Steps to reproduce\n## Expected\n## Actual\n')
+  const person = mount(on, world, liveBoard(), { 'Ticket rules': 'Save' })
   await godmode($, 'setup')
 
-  resultOf(await call($, 'ticket_rules'))
+  const handed = resultOf(await call($, 'ticket_rules'))
 
-  expect(person.logs[0]).toBe('How you file tickets in PROD, read from the team\'s latest 14 tickets, as you have none in PROD:')
-  expect(person.logs).toContain('- Bug: Bug (from 5 of the team\'s tickets; none of yours settle it)')
+  expect(person.asked).toEqual([])
+  expect(handed).toContain('Written ticket-filing rules were found for PROD')
+  expect(handed).toContain('- .github/ISSUE_TEMPLATE/bug_report.md')
+  expect(handed).toContain('## Steps to reproduce')
+  expect(handed).toContain('--- The pattern in the team\'s latest tickets (fills gaps only)')
+  expect(world.files.has(RULES)).toBe(false)
+
+  const rules = '# Ticket filing\n\n## Description\n\n- Bug: Steps to reproduce, Expected, Actual (.github/ISSUE_TEMPLATE/bug_report.md)\n'
+  const saved = resultOf(await call($, 'ticket_rules', { rules, summary: 'Bugs: Bug, with steps to reproduce, expected and actual.\nStories: Story, in the backlog.', source: 'the bug report template' }))
+
+  expect(person.logs).toEqual(['The ticket rules, from the bug report template:', 'Bugs: Bug, with steps to reproduce, expected and actual.', 'Stories: Story, in the backlog.', 'Every detail goes in docs/conventions/ticket-filing.md.'])
+  expect(person.texts).toEqual(['Save these ticket rules?'])
+  expect(saved).toContain('Saved docs/conventions/ticket-filing.md')
+  expect(world.files.get(RULES)).toBe(rules)
 })
 
-test('a correction typed over the checklist goes to the PM with the checklist, to rewrite and confirm', async ($, on) => {
+test('Jira\'s own description template is a written rule too', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.7.0' })
+  await onProd(world)
+  const board = messyBoard({ fieldsMeta: { Bug: [{ fieldId: 'description', name: 'Description', required: false, defaultValue: '## Impact\n## Steps\n' }] } })
+  const person = mount(on, world, board)
+  await godmode($, 'setup')
+
+  const handed = resultOf(await call($, 'ticket_rules'))
+
+  expect(person.asked).toEqual([])
+  expect(handed).toContain('- Jira\'s description template for Bug')
+  expect(handed).toContain('## Impact')
+})
+
+test('a section on filing tickets is read from a conventions file; a "Known issues" heading is not one', () => {
+  const text = '# Contributing\n\n## Known issues\n\nFlaky test.\n\n## Filing tickets\n\nUse the APP project.\n\n### Bugs\n\nAdd repro steps.\n\n## Releases\n\nTag it.\n'
+  expect(filingSectionIn(text)).toBe('## Filing tickets\n\nUse the APP project.\n\n### Bugs\n\nAdd repro steps.')
+  expect(filingSectionIn('# Contributing\n\n## Known issues\n\nFlaky test.\n')).toBeUndefined()
+})
+
+test('no written rules and too few tickets for a pattern: the person is asked how to file, the basic template first, and it is saved on a yes', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.7.0' })
+  await onProd(world)
+  const board = messyBoard()
+  for (const key of [...board.issues.keys()].slice(2)) board.issues.delete(key)
+  const person = mount(on, world, board, { 'Ticket rules': ['Use a basic ticket template', 'Save'] })
+  await godmode($, 'setup')
+
+  const saved = resultOf(await call($, 'ticket_rules'))
+
+  expect(person.texts[0]).toBe('godmode found no written rules and no clear pattern in PROD\'s 2 latest tickets. How should godmode file tickets in PROD?')
+  expect(person.offered[0]).toEqual(['Use a basic ticket template', 'Describe it', 'No rules: file freely'])
+  expect(person.logs).toEqual([
+    'godmode\'s basic ticket template for PROD:',
+    'Issue types: Bug for bugs, Story for features and changes, Task for chores, Sub-task for pieces of a bigger item.',
+    'Placement: the backlog.',
+    'Parent: none, unless you name one.',
+    'Assignee: you, unless you say otherwise.',
+    'Fields: only what Jira requires; ask the person for each required value.',
+    'Title: short and specific, no prefix.',
+    'Description: What, Why, Acceptance criteria (a checklist).',
+    'Every detail goes in docs/conventions/ticket-filing.md.',
+  ])
+  expect(saved).toContain('Saved docs/conventions/ticket-filing.md')
+  expect(world.files.get(RULES)).toContain('- Description: What, Why, Acceptance criteria (a checklist) (godmode\'s basic template)')
+})
+
+test('an empty project with no written rules is asked how to file, and "no rules" is recorded so nobody asks again', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.7.0' })
+  await onProd(world)
+  const empty = messyBoard()
+  empty.issues.clear()
+  const person = mount(on, world, empty, { 'Ticket rules': 'No rules: file freely' })
+  await godmode($, 'setup')
+
+  const answer = resultOf(await call($, 'ticket_rules'))
+
+  expect(person.texts[0]).toBe('PROD has no tickets yet and no written rules. How should godmode file tickets in PROD?')
+  expect(answer).toContain('keeps no ticket-filing rules')
+  expect(world.files.has(RULES)).toBe(false)
+  expect(shared(world).answers.ticketRules).toBe('none')
+  expect(pendingUpdates('0.6.0', '0.9.0', shared(world).answers as Record<string, Answer>).map(entry => entry.topic)).not.toContain('tickets')
+})
+
+test('a correction typed over the summary goes to the PM with the checklist, to rewrite and confirm', async ($, on) => {
   const world = makeWorld({ pluginVersion: '0.7.0' })
   await onProd(world, RUNNER_SERVER)
-  const person = mount(on, world, liveBoard(), { 'Ticket rules': ['Scan my tickets, then I confirm', 'Correct it', 'Bugs go in the active sprint, not the next one', 'Save'] })
+  const person = mount(on, world, liveBoard(), { 'Ticket rules': ['Correct it', 'Bugs go in the active sprint, not the next one', 'Save'] })
   await godmode($, 'setup')
 
   const corrected = resultOf(await call($, 'ticket_rules'))
@@ -183,41 +257,46 @@ test('a correction typed over the checklist goes to the PM with the checklist, t
   expect(corrected).toContain('## Placement')
   expect(world.files.has(RULES)).toBe(false)
 
-  resultOf(await call($, 'ticket_rules', { rules: '# Ticket filing\n\n## Placement\n\n- Bug: the active sprint\n' }))
-  expect(person.texts.at(-1)).toBe('Save the ticket-filing rules shown above?')
-  expect(person.logs).toContain('- Bug: the active sprint')
+  resultOf(await call($, 'ticket_rules', { rules: '# Ticket filing\n\n## Placement\n\n- Bug: the active sprint\n', summary: 'Bugs: Bug, in the active sprint.' }))
+  expect(person.texts.at(-1)).toBe('Save these ticket rules?')
+  expect(person.logs).toContain('Bugs: Bug, in the active sprint.')
   expect(shared(world).answers.ticketRules).toBe('docs/conventions/ticket-filing.md')
   expect(shared(world).conventions.map(file => file.path)).toContain('docs/conventions/ticket-filing.md')
 })
 
-test('explaining it themselves, the person answers the same checklist item by item', async ($, on) => {
+test('described in the person\'s own words, the rules go to the model over the basic template; item by item, the same checklist is asked', async ($, on) => {
   const world = makeWorld({ pluginVersion: '0.7.0' })
   await onProd(world)
-  const person = mount(on, world, messyBoard(), { 'Ticket rules': ['I\'ll explain it myself', 'Bug', 'Story', 'Leave it out', 'Leave it out', 'Bugs in the next sprint, the rest in the backlog', 'Ask me each time', 'Leave it out', 'Leave it out', 'Leave it out', 'Leave it out', 'Save'] })
+  const empty = messyBoard()
+  empty.issues.clear()
+  mount(on, world, empty, { 'Ticket rules': ['Describe it', 'Bugs in the active sprint with a P1 to P4 prefix, the rest in the backlog'] })
+  await godmode($, 'setup')
+
+  const described = resultOf(await call($, 'ticket_rules'))
+
+  expect(described).toContain('"Bugs in the active sprint with a P1 to P4 prefix, the rest in the backlog"')
+  expect(described).toContain('the person\'s description, over godmode\'s basic template')
+  expect(world.files.has(RULES)).toBe(false)
+})
+
+test('answering item by item, the person fills the same checklist, and it is saved on a yes', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.7.0' })
+  await onProd(world)
+  const empty = messyBoard()
+  empty.issues.clear()
+  const person = mount(on, world, empty, {
+    'Ticket rules': ['Describe it', 'Answer item by item', 'Bug', 'Story', 'Leave it out', 'Leave it out', 'Bugs in the next sprint, the rest in the backlog', 'Ask me each time', 'Leave it out', 'Leave it out', 'Leave it out', 'Leave it out', 'Save'],
+  })
   await godmode($, 'setup')
 
   resultOf(await call($, 'ticket_rules'))
 
-  expect(person.texts[1]).toBe('Which issue type does a bug get? Type it under Other.')
+  expect(person.texts[2]).toBe('Which issue type does a bug get? Type it under Other.')
   const file = world.files.get(RULES) ?? ''
   expect(file).toContain('- Bug: Bug (your answer)')
   expect(file).toContain('- Placement: Bugs in the next sprint, the rest in the backlog (your answer)')
   expect(file).toContain('- Parent: ask the person each time (your answer)')
   expect(file).not.toContain('Chore or maintenance')
-})
-
-test('an empty project says the scan found nothing to read, and offers explaining first', async ($, on) => {
-  const world = makeWorld({ pluginVersion: '0.7.0' })
-  await onProd(world)
-  const empty = messyBoard()
-  empty.issues.clear()
-  const person = mount(on, world, empty, { 'Ticket rules': ['Scan my tickets, then I confirm', 'Skip for now'] })
-  await godmode($, 'setup')
-
-  await call($, 'ticket_rules')
-
-  expect(person.texts[1]).toBe('The scan found nothing to read: PROD has no issues yet. How should godmode learn your team\'s ticket rules?')
-  expect(person.offered[1]).toEqual(['I\'ll explain it myself', 'Try the scan again'])
 })
 
 test('while coding, the PM reads the rules, adds the person\'s new rule on a yes, and an agent cannot change them', async ($, on) => {
@@ -255,6 +334,24 @@ test('update offers the ticket rules to a Jira note that has none', () => {
   expect(pendingUpdates('0.6.0', '0.7.0', { tracker: 'none', qaMode: 'bot', prApproval: 'ask' })).toEqual([])
 })
 
+test('the summary groups the kinds of work that share an issue type, and lists what is still open', () => {
+  const items = [
+    { heading: 'Issue type', item: 'Bug', answer: 'Bug' },
+    { heading: 'Issue type', item: 'Feature or change', answer: 'Task' },
+    { heading: 'Issue type', item: 'Chore or maintenance', answer: 'Task' },
+    { heading: 'Issue type', item: 'Piece of a bigger item', answer: '?' },
+    { heading: 'Placement', item: 'Task', answer: 'the backlog', brief: 'in the backlog' },
+    { heading: 'Placement', item: 'Bug', answer: '? (the backlog 1, the next sprint 1)' },
+  ]
+  expect(summaryLinesOf(items, 'How tickets are filed:', 'ticket-filing.md')).toEqual([
+    'How tickets are filed:',
+    'Bugs: Bug.',
+    'Features and changes and Chores: Task, in the backlog.',
+    'Asked next: issue type for piece of a bigger item; placement for Bug.',
+    'Every detail goes in ticket-filing.md.',
+  ])
+})
+
 // ---------------------------------------------------------------------------
 // Answers too large for the session (the live scan on a big board)
 
@@ -268,7 +365,7 @@ test('a scan page too large for the session is asked again at half the size, and
   const world = makeWorld({ pluginVersion: '0.7.0' })
   await onProd(world)
   const jira = messyBoard({ isTooLarge: args => Number(args.maxResults) > 5 })
-  const person = mount(on, world, jira, { 'Ticket rules': ['Scan my tickets, then I confirm', 'Looks right', 'Leave it out'] })
+  const person = mount(on, world, jira, { 'Ticket rules': ['Yes', 'Leave it out'] })
   await godmode($, 'setup')
 
   const saved = resultOf(await call($, 'ticket_rules'))
@@ -277,23 +374,24 @@ test('a scan page too large for the session is asked again at half the size, and
   const scanned = jira.calls.find(found => found.tool === 'searchJiraIssuesUsingJql' && Array.isArray(found.args.fields))
   expect(scanned?.args.fields).not.toContain('*all')
   expect(scanned?.args.fields).toContain('customfield_10100')
-  expect(person.logs[0]).toBe('How you file tickets in PROD, read from 1 of your latest tickets:')
+  expect(person.logs[0]).toBe('How tickets are filed in PROD, read from the team\'s latest 10 tickets:')
   expect(saved).toContain('Saved docs/conventions/ticket-filing.md')
   expect(leaks([...person.texts, ...person.logs, saved])).toBe(false)
 })
 
-test('a scan too large on every try says so in one plain sentence, offers explaining first, and never shows the saved-file notice', async ($, on) => {
+test('a scan too large on every try says so in one plain sentence, offers the basic template first and one more try, and never shows the saved-file notice', async ($, on) => {
   const world = makeWorld({ pluginVersion: '0.7.0' })
   await onProd(world)
-  const person = mount(on, world, messyBoard({ isTooLarge: () => true }), { 'Ticket rules': ['Scan my tickets, then I confirm', 'I\'ll explain it myself', 'Leave it out'] })
+  const person = mount(on, world, messyBoard({ isTooLarge: () => true }), { 'Ticket rules': ['Try the scan again', 'Use a basic ticket template', 'Save'] })
   await godmode($, 'setup')
 
   const answer = resultOf(await call($, 'ticket_rules'))
 
-  expect(person.texts[1]).toBe('godmode could not read the board: Jira\'s answer was too large. How should godmode learn your team\'s ticket rules?')
-  expect(person.offered[1]).toEqual(['I\'ll explain it myself', 'Try the scan again'])
-  expect(person.texts[2]).toBe('Which issue type does a bug get? Type it under Other.')
-  expect(answer).toContain('left every item out')
+  expect(person.texts[0]).toBe('godmode could not read the board: Jira\'s answer was too large. How should godmode file tickets in PROD?')
+  expect(person.offered[0]).toEqual(['Use a basic ticket template', 'Describe it', 'Try the scan again', 'No rules: file freely'])
+  expect(person.offered[1]).toEqual(['Use a basic ticket template', 'Describe it', 'No rules: file freely'])
+  expect(answer).toContain('Saved docs/conventions/ticket-filing.md')
+  expect(world.files.get(RULES)).toContain('- Bug: Bug (Jira\'s usual name)')
   expect(leaks([...person.texts, ...person.logs, answer])).toBe(false)
 })
 

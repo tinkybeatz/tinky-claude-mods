@@ -394,7 +394,7 @@ test('setup, no conventions: the preset is written, the note lands, and the next
   const answers = resultOf(await tool($, 'setup_questionnaire'))
   // A web app with its commands found and GitHub signed in: no gap to ask about. Alone, nobody else
   // approves or tests, and the runnable UI turns godmode's own QA agent on (D78). The history is empty, so attribution is asked.
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Attribution', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Setup'])
   expect(answers).toContain('- qaMode: "bot"')
   // The summary shows each value and where it came from, one line per log call.
   expect(setup.logs).toContain('Merging      no conditions: a PR may merge as it is   (alone, scan)')
@@ -428,6 +428,7 @@ test('setup, no conventions: the preset is written, the note lands, and the next
     singleTestCommand: 'npx vitest run <file>',
     tracker: 'none',
     who: 'alone',
+    finalReview: 'godmode',
     mergeConditions: 'none',
     qaMode: 'bot',
   })
@@ -592,6 +593,7 @@ const setUp = async ($: Engine) => {
 test('setup, people test the PR: where, the bot pass, the board\'s statuses and the approvers land in the shared note (D69, D70, D71)', async ($, on) => {
   const setup = mount(on, webApp(), {
     Who: 'With others',
+    'Code review': 'godmode\'s reviewer',
     Tracker: 'Jira',
     QA: 'On the PR',
     'QA waiting': 'In QA',
@@ -602,7 +604,7 @@ test('setup, people test the PR: where, the bot pass, the board\'s statuses and 
 
   const done = await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Approvals', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'QA approvers', 'Attribution', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'QA approvers', 'Attribution', 'Setup'])
   const answers = sharedNote(setup.world).answers
   // People testing the PR is a merge condition; the runnable UI has godmode's QA agent try its own changes first.
   expect(answers).toMatchObject({
@@ -624,11 +626,11 @@ test('setup, people test the PR: where, the bot pass, the board\'s statuses and 
 })
 
 test('setup, people test on staging: no PR signal and, with markdown tickets, no board signal (D69, D70)', async ($, on) => {
-  const setup = mount(on, webApp(), { Who: 'With others', QA: 'On staging' })
+  const setup = mount(on, webApp(), { Who: 'With others', 'Code review': 'godmode\'s reviewer', QA: 'On staging' })
 
   const done = await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Approvals', 'QA', 'Attribution', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'Attribution', 'Setup'])
   const answers = sharedNote(setup.world).answers
   // The runnable UI has godmode's QA agent try its own changes first (D71, D78); testing on staging is no merge condition.
   expect(answers).toMatchObject({ tracker: 'none', qaMode: 'human-staging', qaBotFirst: true, mergeConditions: 'none' })
@@ -642,7 +644,7 @@ test('setup, "Change something" on the summary: the picked part is asked again, 
 
   const done = await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Attribution', 'Setup', 'Change', 'QA', 'QA agent', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Setup', 'Change', 'QA', 'QA agent', 'Setup'])
   expect(setup.offered['QA agent']).toEqual(['On (current)', 'Off'])
   expect(sharedNote(setup.world).answers.qaMode).toBe('none')
   expect(done).toContain('\nQA mode: none (')
@@ -677,7 +679,8 @@ test('answers the person gave the PM, the board\'s QA flow included, are passed 
     }),
   )
 
-  expect(setup.asked).toEqual(['Care', 'Storage', 'Approvals', 'Setup'])
+  expect(setup.asked).toEqual(['Care', 'Storage', 'Code review', 'Approvals', 'Reviewers', 'Setup'])
+  expect(setup.offered['Code review']?.[0]).toBe('A person approves (suggested)')
   expect(answers).toContain('- qaWaitStatus: "In QA"')
   expect(answers).toContain('- qaSignals: "ticket-status"')
   expect(answers).toContain('- qaPassStatus: "QA passed"')
@@ -686,6 +689,7 @@ test('answers the person gave the PM, the board\'s QA flow included, are passed 
 test('setup changed to another QA branch keeps none of the earlier branch\'s answers', async ($, on) => {
   const setup = mount(on, webApp(), {
     Who: 'With others',
+    'Code review': 'godmode\'s reviewer',
     Tracker: 'Jira',
     QA: ['On the PR', 'No one'],
     'QA waiting': 'In QA',
@@ -747,6 +751,7 @@ test('setup with Jira: the one server is used unasked, the site read, the projec
     webApp(),
     {
       Who: 'With others',
+      'Code review': 'godmode\'s reviewer',
       Tracker: 'Jira',
       'Jira project': 'APP (App)',
       'Jira mapping': 'Keep it',
@@ -760,7 +765,7 @@ test('setup with Jira: the one server is used unasked, the site read, the projec
 
   await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira mapping', 'Approvals', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'Attribution', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira mapping', 'Code review', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'Attribution', 'Setup'])
   expect(setup.offered['Jira project']).toEqual(['APP (App)', 'OPS (Ops)'])
   expect(setup.offered['QA waiting']).toEqual(['In QA', 'To Do', 'In Progress', 'Code Review'])
   expect(setup.offered['QA pass']).toEqual(['QA passed', 'Done', 'To Do', 'In Progress'])
@@ -788,7 +793,7 @@ test('setup with Jira and no Atlassian server connected asks nothing more and sa
 
   const answered = resultOf(await tool($, 'setup_questionnaire'))
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Attribution', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Setup'])
   expect(answered).toContain('Note: No Atlassian (Jira) server is connected to this session, so godmode could not read the board.')
 })
 
@@ -859,6 +864,7 @@ test('messy Jira answers: the wrapped site list picks its one site, a project li
     webApp({ gh: { login: 'me', prs: [], collaborators: ['alice'] } }),
     {
       Who: 'With others',
+      'Code review': 'godmode\'s reviewer',
       Tracker: 'jira',
       'Jira project': ['  nope ', 'https://acme.atlassian.net/jira/software/c/projects/app/boards/133/backlog'],
       'Jira mapping': 'Keep it',
@@ -875,7 +881,7 @@ test('messy Jira answers: the wrapped site list picks its one site, a project li
 
   // No "Jira site" question: the "Atlassian MCP" server's one site was read from its wrapped list.
   expect(setup.asked).toEqual([
-    'Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira project', 'Jira mapping', 'Approvals',
+    'Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira project', 'Jira mapping', 'Code review',
     'QA', 'QA waiting', 'QA waiting', 'QA signals', 'QA pass', 'QA approvers', 'QA approvers', 'Attribution', 'Setup',
   ])
   expect(setup.texts[5]).toContain('That answer could not be used: Jira has no project "NOPE"')
@@ -937,7 +943,7 @@ test('first setup on Jira: the setup agent learns the ticket rules from the boar
   const setup = mount(
     on,
     webApp(),
-    { Tracker: 'Jira', 'Jira project': 'APP (App)', 'Jira mapping': 'Keep it', 'Ticket rules': ['Scan my tickets, then I confirm', 'Looks right', 'Leave it out'] },
+    { Tracker: 'Jira', 'Jira project': 'APP (App)', 'Jira mapping': 'Keep it', 'Ticket rules': ['Yes', 'Leave it out'] },
     beneath => mountJira(beneath, appBoard()),
   )
   await godmode($)
@@ -948,7 +954,7 @@ test('first setup on Jira: the setup agent learns the ticket rules from the boar
   const done = resultOf(await tool($, 'setup_finish'))
 
   expect(learned).toContain('Saved docs/conventions/ticket-filing.md')
-  expect(setup.world.files.get(`${REPO}/docs/conventions/ticket-filing.md`)).toContain('- Chore or maintenance: Task (from 6 of the team\'s tickets; none of yours settle it)')
+  expect(setup.world.files.get(`${REPO}/docs/conventions/ticket-filing.md`)).toContain('- Chore or maintenance: Task (from 6 tickets)')
   expect(sharedNote(setup.world).conventions.map(file => file.path)).toContain('docs/conventions/ticket-filing.md')
   expect(done).toContain('ticketRules "docs/conventions/ticket-filing.md"')
 })
@@ -977,16 +983,16 @@ const protectedRepo = (world: World, approvals: number) => {
 }
 
 /** One setup path through Who and Care, run to its note. */
-const pathOf = async ($: Engine, on: On, who: 'Alone' | 'With others', care: 'Careful: ask me first' | 'Not careful: just do it') => {
-  const setup = mount(on, webApp(), { Who: who, Care: care })
+const pathOf = async ($: Engine, on: On, who: 'Alone' | 'With others', care: 'Careful: ask me first' | 'Not careful: just do it', review?: string) => {
+  const setup = mount(on, webApp(), { Who: who, Care: care, ...(review === undefined ? {} : { 'Code review': review }) })
   await setUp($)
   return { setup, shared: sharedNote(setup.world).answers, personal: personalNote(setup.world).answers }
 }
 
 test('setup path, alone and careful: nobody else approves or tests, nothing merges on its own, risky actions ask first', async ($, on) => {
   const { setup, shared, personal } = await pathOf($, on, 'Alone', 'Careful: ask me first')
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Attribution', 'Setup'])
-  expect(shared).toMatchObject({ who: 'alone', mergeConditions: 'none' })
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Setup'])
+  expect(shared).toMatchObject({ who: 'alone', finalReview: 'godmode', mergeConditions: 'none' })
   expect(personal).toMatchObject({ care: 'careful', autoMerge: false })
   expect(setup.logs).toContain('             you say "merge"; nothing merges on its own   (careful)')
   expect(setup.logs.some(line => line.startsWith('Risky') && line.endsWith('asks you first   (you)'))).toBe(true)
@@ -994,7 +1000,7 @@ test('setup path, alone and careful: nobody else approves or tests, nothing merg
 
 test('setup path, alone and not careful: godmode merges once the conditions hold and just acts', async ($, on) => {
   const { setup, shared, personal } = await pathOf($, on, 'Alone', 'Not careful: just do it')
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Attribution', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Setup'])
   expect(shared).toMatchObject({ who: 'alone', mergeConditions: 'none' })
   expect(personal).toMatchObject({ care: 'not-careful', autoMerge: true })
   expect(setup.logs).toContain('             godmode merges once these hold   (not careful)')
@@ -1002,12 +1008,12 @@ test('setup path, alone and not careful: godmode merges once the conditions hold
 })
 
 test('setup path, with others and careful: what protection cannot tell is asked, each with an answer that sets no rule', async ($, on) => {
-  const { setup, shared, personal } = await pathOf($, on, 'With others', 'Careful: ask me first')
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Approvals', 'QA', 'Attribution', 'Setup'])
-  expect(setup.offered.Approvals?.[0]).toBe('None')
+  const { setup, shared, personal } = await pathOf($, on, 'With others', 'Careful: ask me first', 'godmode\'s reviewer')
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'Attribution', 'Setup'])
+  expect(setup.offered['Code review']?.[0]).toBe('A person approves (suggested)')
   expect(setup.offered.QA?.[0]).toBe('No one')
   // "None" and "No one" leave no condition behind.
-  expect(shared).toMatchObject({ who: 'others', mergeConditions: 'none', qaMode: 'bot' })
+  expect(shared).toMatchObject({ who: 'others', finalReview: 'godmode', mergeConditions: 'none', qaMode: 'bot' })
   expect(personal).toMatchObject({ care: 'careful', autoMerge: false })
   expect(setup.logs.some(line => line.startsWith('Merging') && line.endsWith('(?)'))).toBe(true)
 })
@@ -1015,8 +1021,8 @@ test('setup path, with others and careful: what protection cannot tell is asked,
 test('setup path, with others and not careful: the same questions, and godmode merges on its own once they hold', async ($, on) => {
   const setup = mount(on, webApp(), { Who: 'With others', Care: 'Not careful: just do it', Approvals: '1 approval', Reviewers: 'Anyone', QA: 'On the PR', 'QA signals': 'Only being told' })
   await setUp($)
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Approvals', 'Reviewers', 'QA', 'QA signals', 'Attribution', 'Setup'])
-  expect(sharedNote(setup.world).answers).toMatchObject({ who: 'others', mergeConditions: 'approvals,qa', humanReviewCount: 1 })
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Approvals', 'Reviewers', 'QA', 'QA signals', 'Attribution', 'Setup'])
+  expect(sharedNote(setup.world).answers).toMatchObject({ who: 'others', finalReview: 'person', mergeConditions: 'approvals,qa', humanReviewCount: 1 })
   expect(personalNote(setup.world).answers).toMatchObject({ care: 'not-careful', autoMerge: true })
   const rules = setup.world.files.get(`${REPO}/docs/conventions/project-rules.md`) ?? ''
   expect(rules).toContain('- A PR merges with 1 approval from someone other than its author, a QA pass from the people who test.')
@@ -1048,11 +1054,13 @@ test('setup, a project where everything is detected: protection, CI and the hist
 
   await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'QA', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Reviewers', 'QA', 'Setup'])
+  expect(setup.offered['Code review']?.[0]).toBe('A person approves (suggested)')
   expect(setup.logs).toContain('Merging      needs 2 approvals from someone other than its author + green CI   (scan: protection, you)')
+  expect(setup.logs.some(line => line.startsWith('Review       godmode\'s reviewer first, its findings posted on the PR; then 2 approvals'))).toBe(true)
   expect(setup.logs.some(line => line.startsWith('Attribution  no AI attribution   (scan: history)'))).toBe(true)
   expect(setup.logs.some(line => line.includes('PRs: godmode\'s template + rules in docs/conventions/git-workflow.md'))).toBe(true)
-  expect(sharedNote(world).answers).toMatchObject({ mergeConditions: 'approvals,ci', humanReviewCount: 2 })
+  expect(sharedNote(world).answers).toMatchObject({ finalReview: 'person', mergeConditions: 'approvals,ci', humanReviewCount: 2 })
   expect(personalNote(world).answers).toMatchObject({ attribution: false })
 })
 
@@ -1085,9 +1093,40 @@ test('answers the person confirmed with the PM, `confirmed` among them, save wit
   const setup = mount(on, webApp(), { Setup: null })
   await godmode($)
 
-  const answered = resultOf(await tool($, 'setup_questionnaire', { given: { who: 'alone', care: 'careful', storage: 'committed', tracker: 'none', attribution: false, confirmed: true } }))
+  const answered = resultOf(await tool($, 'setup_questionnaire', { given: { who: 'alone', care: 'careful', storage: 'committed', tracker: 'none', finalReview: 'godmode\'s reviewer', attribution: false, confirmed: true } }))
 
   expect(setup.asked).toEqual([])
   expect(answered).toContain('- who: "alone"')
   expect(answered).not.toContain('- confirmed')
+})
+
+test('the person\'s own rules are read before the summary: no attribution wins over the history, and their commit rule is asked in setup, never left as a clash', async ($, on) => {
+  const world = webApp()
+  world.files.set(`${HOME}/.claude/CLAUDE.md`, '## Never commit without explicit permission\n- **Never** run `git commit` unless the user asks for it explicitly.\n## Never attribute work to Claude\n- **Never** add a `Co-Authored-By: Claude` trailer.\n')
+  world.answer = run => (run.argv.join(' ').startsWith('git log -n 100') ? { exitCode: 0, stdout: 'Add export\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n\u0000' } : undefined)
+  const setup = mount(on, world, { Commits: 'Yes once I say go' })
+  await godmode($)
+
+  const scan = resultOf(await tool($, 'setup_scan'))
+  resultOf(await tool($, 'setup_questionnaire'))
+  resultOf(await tool($, 'setup_write_preset'))
+  const done = resultOf(await tool($, 'setup_finish'))
+
+  expect(scan).toContain('"commitGate": "~/.claude/CLAUDE.md"')
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Commits', 'Setup'])
+  expect(setup.texts[5]).toContain('Your own rules (~/.claude/CLAUDE.md) say no commits, pushes or PR writes without your explicit ask.')
+  expect(setup.logs.some(line => line.startsWith('Attribution  no AI attribution   (your rules)'))).toBe(true)
+  const personal = personalNote(world).answers
+  expect(personal).toMatchObject({ attribution: false, commitWrites: 'on-go' })
+  expect(String(personal.commitWritesSince)).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  expect(done).toContain('Code review: godmode\'s reviewer gives the last review')
+})
+
+test('with no rule of the person\'s holding commits, setup asks nothing about them', async ($, on) => {
+  const setup = mount(on, webApp())
+
+  await setUp($)
+
+  expect(setup.asked).not.toContain('Commits')
+  expect(Object.keys(personalNote(setup.world).answers)).not.toContain('commitWrites')
 })

@@ -644,7 +644,7 @@ export const createArgsOf = (isListing: boolean, issueType: string, jira: JiraFi
 }
 
 /** A field of an issue type, from its create metadata. */
-export type FieldMeta = { id: string; name: string; isRequired: boolean; hasDefault: boolean }
+export type FieldMeta = { id: string; name: string; isRequired: boolean; hasDefault: boolean; defaultValue?: unknown }
 
 /** The fields in `getJiraIssueTypeMetaWithFields`'s answer. */
 export const fieldMetaIn = (value: unknown): FieldMeta[] =>
@@ -652,7 +652,9 @@ export const fieldMetaIn = (value: unknown): FieldMeta[] =>
     if (!isRecord(row)) return []
     const id = typeof row.fieldId === 'string' ? row.fieldId : typeof row.key === 'string' ? row.key : undefined
     if (id === undefined) return []
-    return [{ id, name: typeof row.name === 'string' ? row.name : id, isRequired: row.required === true, hasDefault: row.hasDefaultValue === true }]
+    const meta: FieldMeta = { id, name: typeof row.name === 'string' ? row.name : id, isRequired: row.required === true, hasDefault: row.hasDefaultValue === true }
+    // A default value is how Jira holds a description template set for an issue type.
+    return [row.defaultValue === undefined || row.defaultValue === null ? meta : { ...meta, defaultValue: row.defaultValue }]
   })
 
 /** The fields godmode always sets itself, or Jira fills in. */
@@ -698,10 +700,10 @@ async function missingRequired($: EngineInterface, server: string, settings: Jir
 }
 
 /**
- * What a board scan reads: the person's own latest tickets (they reported or created them),
- * the team's latest, each issue type's fields, and the issue types the project has.
+ * What a board scan reads (D79): the latest tickets of everyone on the project, each issue
+ * type's fields, and the issue types the project has.
  */
-export type BoardData = { project: string; site: string; own: unknown[]; team: unknown[]; typeFields: Record<string, FieldMeta[]>; types: string[] }
+export type BoardData = { project: string; site: string; team: unknown[]; typeFields: Record<string, FieldMeta[]>; types: string[] }
 
 /**
  * The fields every scan reads: the type, parent, title, description, labels, components and
@@ -783,9 +785,8 @@ const DEFAULT_SPRINT_FIELD = 'customfield_10020'
 const SCAN_CUSTOM_CAP = 15
 const SCAN_PAGE = 10
 
-/** How many of the person's own tickets, and of the team's, a scan reads. */
-export const SCAN_OWN = 40
-export const SCAN_TEAM = 30
+/** How many of the project's latest tickets a scan reads, whoever filed them (D79). */
+export const SCAN_TEAM = 50
 
 /** The custom fields worth reading: the sprint field, then the required ones, then the rest, at most `SCAN_CUSTOM_CAP`. */
 export const scanFieldsOf = (typeFields: Readonly<Record<string, FieldMeta[]>>) => {
@@ -822,10 +823,9 @@ async function scanSearch($: EngineInterface, jira: Jira, filter: string, count:
 }
 
 /**
- * The raw data of a board scan (D74), read-only and slim: the project's issue types and each
- * one's fields (on the server with the metadata tools), then the person's own latest tickets
- * (`currentUser()` as reporter or creator) and the team's latest, with only the fields the
- * checklist needs. The server without the metadata tools takes `view: "evidence"` for its
+ * The raw data of a board scan (D74, D79), read-only and slim: the project's issue types and
+ * each one's fields (on the server with the metadata tools), then the latest tickets of
+ * everyone on the project, with only the fields the checklist needs. The server without the metadata tools takes `view: "evidence"` for its
  * custom fields. A string says why nothing could be read, in one plain sentence.
  */
 export async function jiraBoardData($: EngineInterface, answers: Readonly<Record<string, Answer>>): Promise<BoardData | string> {
@@ -845,18 +845,14 @@ export async function jiraBoardData($: EngineInterface, answers: Readonly<Record
     for (const name of types.slice(0, 8)) typeFields[name] = await issueTypeFields($, server.name, settings, tools, name, false)
   }
   const isListing = tools.has(JIRA_TOOLS.transitions)
-  const mine = ' AND (reporter = currentUser() OR creator = currentUser())'
   const shape = { fields: isListing ? scanFieldsOf(typeFields) : [...SCAN_FIELDS] }
-  const own = await scanSearch($, jira, mine, SCAN_OWN, shape, isListing)
-  if (typeof own === 'string') return own
   const team = await scanSearch($, jira, '', SCAN_TEAM, shape, isListing)
   if (typeof team === 'string') return team
-  if (isListing) return { project: settings.project, site: settings.cloudId, own, team, typeFields, types }
+  if (isListing) return { project: settings.project, site: settings.cloudId, team, typeFields, types }
   // The other server returns custom fields only when named by id: learn the ids, then read them by key.
-  const ids = await customFieldIds($, jira, [...own, ...team])
-  if (ids.length === 0) return { project: settings.project, site: settings.cloudId, own, team, typeFields, types }
-  const [ownFull, teamFull] = [await withCustomFields($, jira, own, ids), await withCustomFields($, jira, team, ids)]
-  return { project: settings.project, site: settings.cloudId, own: ownFull, team: teamFull, typeFields, types }
+  const ids = await customFieldIds($, jira, team)
+  if (ids.length === 0) return { project: settings.project, site: settings.cloudId, team, typeFields, types }
+  return { project: settings.project, site: settings.cloudId, team: await withCustomFields($, jira, team, ids), typeFields, types }
 }
 
 /** Whether a ticket is the person's own (D74): godmode filed it, or their account created it; else why it counts as someone else's. */

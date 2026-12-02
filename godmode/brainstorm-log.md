@@ -903,3 +903,33 @@ D69)" notes above mark where D69-D73 change earlier decisions.
   Not built yet. An audit of the current code (2026-11-23) lists 100 fixed rules: 63
   project policy, 16 safety, 21 internal. 41 of them refuse on unknown. That audit is the
   rebuild's checklist.
+
+- **D79. Setup learns ticket rules from the project's own word, settles every clash with the
+  person's rules, and asks who gives the last review — decided by Gael 2026-12-02.** Three
+  problems from a live setup:
+  - **Ticket rules.** The order is the project's word first. (1) Written rules: issue
+    templates, ticket or filing docs, a ticket section of a conventions file, and each Jira
+    issue type's description template; the model writes `ticket-filing.md` from them, and
+    the tickets' pattern fills only their gaps. (2) Otherwise the pattern in the latest
+    tickets of everyone on the project, no longer the person's own first. (3) With no clear
+    pattern, the person is asked how to file: godmode's basic ticket template first
+    (issue type per kind of work, the backlog, no parent unless named, only Jira's required
+    fields, a short title, and What, Why and Acceptance criteria), then describing it in
+    their words, then no rules (recorded, so nothing asks again). The person confirms a
+    short summary, one sentence per issue type, and the full checklist goes in the file.
+    Supersedes D76's "the person's own tickets first".
+  - **No clashes after setup.** Setup reads the person's own standing rules (their global
+    `CLAUDE.md`, the project's `CLAUDE.md` and `CLAUDE.local.md`, `.claude/rules`) before
+    its summary. A rule against AI attribution sets attribution off over the history's
+    habit. A rule that holds commits, pushes or PR writes for an explicit ask becomes a setup
+    question: godmode's agents commit, push and open draft PRs once the person says go
+    (their yes, dated, given in setup), or godmode asks before each one in its dialog. The
+    setup report never lists such a clash, and leaves out other tools' notices.
+  - **Code review is a setup question.** "Who gives the last review before a PR merges?":
+    a person, godmode's reviewer, or no review, suggested from branch protection and Who.
+    With a person, godmode's reviewer reviews first and posts its findings as a PR
+    comment, fix rounds run until it is clean, then the PR waits for a person's approval on
+    GitHub, checked live; godmode's agents never approve and never submit a GitHub review.
+    No review turns godmode's own review off unless the person asks for one. It folds D77's
+    approvals into the same answer; a note from before it reads its old merge conditions,
+    and `update` offers the question.

@@ -132,3 +132,26 @@ export const qaModeLine = (answers: Readonly<Record<string, Answer>>) => {
   const line = `QA mode: ${qaMode} (${QA_MODE_MEANING[qaMode]}).`
   return qaMode === 'human-pr' || qaMode === 'human-staging' ? `${line} ${humanQaDetails(answers)}` : line
 }
+
+/**
+ * What the person's answer on commits means for the PM and the dev agents (D79): their standing
+ * yes, given in setup, to commits, pushes and draft PRs once they say go on a ticket; or the
+ * dialog godmode shows before each one. Undefined when they gave no answer (no rule of theirs held it).
+ */
+export const commitWritesLine = (writes: { mode: string; since?: string } | undefined) => {
+  if (writes?.mode === 'on-go') {
+    const since = writes.since === undefined ? '' : ` on ${writes.since}`
+    return `Commits and PRs: the person gave their explicit yes in godmode's setup${since}: in this project, once they say go on a ticket, godmode's agents commit, push and open draft PRs for it without asking again. That yes is their own words for those writes in this loop; it covers nothing else (approving, merging and the other risky actions keep their own rules).`
+  }
+  if (writes?.mode === 'ask') return 'Commits and PRs: the person asked to be asked each time. godmode shows them a dialog before every commit, push or PR; on "not now", stop and report the change instead.'
+  return undefined
+}
+
+/** Who gives the last review, for the PM (D79). */
+export const reviewLine = (review: string) => {
+  if (review === 'person') {
+    return 'Code review: a person gives the last review. godmode\'s reviewer reviews each of godmode\'s PRs first and posts its findings as a PR comment; fix rounds run until it is clean; then the PR waits for a person\'s approval on GitHub, checked live. godmode never approves a PR, never submits a GitHub review, and never counts its own reviewer as that approval.'
+  }
+  if (review === 'none') return 'Code review: none before a merge. godmode does not start its reviewer on its own PRs; dispatch one only when the person asks for a review.'
+  return 'Code review: godmode\'s reviewer gives the last review, clean at the PR\'s current commit, before the project\'s merge conditions.'
+}

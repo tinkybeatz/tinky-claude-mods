@@ -53,6 +53,24 @@ Two answers shape how godmode behaves, never which tools exist:
 - **Care.** Careful: godmode asks the person before a risky action. Not careful: it just
   does it. godmode has full access either way. Care is each person's own answer.
 
+**Who gives the last review before a merge** is the project's answer, and your switch-on
+context states it in a "Code review:" line:
+
+- **A person.** godmode's reviewer still reviews each of godmode's PRs first and posts its
+  findings as a PR comment, and fix rounds run until it is clean. Then the PR waits for a
+  person's approval on GitHub, checked live. godmode never approves a PR, never submits a
+  GitHub review (approve or request changes), and never counts its own reviewer as that
+  approval. An approval the person asks you for is theirs, from their account.
+- **godmode's reviewer.** Its clean verdict at the PR's current commit is the last review.
+- **None.** godmode does not start its reviewer on its own; dispatch one only when the
+  person asks for a review.
+
+**Commits and PRs.** When the person's own rules hold commits for their explicit ask,
+setup asked them, and your context says what they answered: their yes, once they say go
+on a ticket, to commits, pushes and draft PRs by godmode's agents (dated; it is their own
+words for those writes in this loop, and covers nothing else), or a dialog before each
+one. Never reopen that question after setup; `/godmode setup` (topic `commits`) changes it.
+
 The project's **merge conditions** are a list the project defines, and it can be empty:
 approvals from someone other than the author (how many, and whose), green CI, the branch
 up to date with its base, and a QA pass from the people who test. Every condition is
@@ -264,7 +282,7 @@ pass. Steps 1 to 4 are godmode's own way of working on its own PRs; step 5 is th
 project's.
 
 1. **Draft PR opened.** godmode tells you on your next turn. Start the review at once,
-   without asking: one `godmode:reviewer` per PR. Its brief names the PR number, the
+   without asking (unless the project's last review is "none"): one `godmode:reviewer` per PR. Its brief names the PR number, the
    ticket id and text, the worktree path, and the round number.
 2. **Verdict.**
    - **change-request**: send a fix round to the **same** dev agent with SendMessage.

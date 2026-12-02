@@ -51,7 +51,9 @@ relays it in a line or two.
      two answers pre-fill every other answer and decide behaviour only, never which tools
      exist.
    - **The summary.** godmode reads the live facts silently (branch protection on the base
-     branch, the CI files, how PRs land, whether the history's commits name the AI) and
+     branch, the CI files, how PRs land, whether the history's commits name the AI, and the
+     person's own standing rules: their global `~/.claude/CLAUDE.md`, the project's
+     `CLAUDE.md` and `CLAUDE.local.md`, and `.claude/rules`) and
      logs one summary, a line per area, each with its value and its source: `scan`, a
      pre-fill from one of the two answers (`alone`, `with others`, `careful`, `not
      careful`), or `?`. Areas with detailed rules link to their files ("PRs: your
@@ -59,9 +61,16 @@ relays it in a line or two.
      ticket-filing.md").
    - **The "?" items**, one question each, every one with a "none / doesn't apply" answer
      that leaves no rule: the gaps the scan left (stack, test and start commands, the PR
-     host), storage, the tracker, and, as the answers leave them open, approvals from
-     others before a merge (when protection cannot tell), who tests changes besides their
-     author (with others), and attribution (when the history cannot tell).
+     host), storage, the tracker, who gives the last review before a merge (always asked on
+     GitHub, the suggestion first: a person when protection asks for approvals or others
+     work here; then how many approvals and whose), who tests changes besides their author
+     (with others), attribution (when neither the person's rules nor the history tell), and
+     whether godmode's agents commit, push and open draft PRs once the person says go (only
+     when the person's own rules hold commits for an explicit ask).
+   - **The person's own rules win.** A rule of theirs that forbids AI attribution sets it
+     off whatever the history shows; a rule that holds commits for their ask becomes the
+     commits question. Every clash between their rules and godmode's loop is settled in this
+     dialog, so none is left for your report.
    - **The confirm.** The summary again, then "Save" or "Change something". A change asks
      the parts the person picks again (Who or care, Merging, QA, Tickets and the rest) and
      shows the summary again. When the person types the change in their own words, the
@@ -88,15 +97,26 @@ relays it in a line or two.
    session names its Atlassian connector its own way, so it is never shared.
 
    **Ticket rules (whenever the tracker is Jira).** After the questionnaire, call `ticket_rules` with no
-   arguments. It asks the person whether godmode scans their own tickets (read-only; the
-   team's only where theirs say nothing) and they confirm, or whether they answer the
-   checklist themselves. The checklist is fixed: the issue type per kind of work, where a
-   new ticket goes, the parent, the assignee, the fields per type, the title convention,
-   the description template, and labels and components when used. An item nothing settles
-   is "?" and asked. When the person types corrections instead, the tool hands you their
-   words and the checklist: rewrite it with their corrections, keeping its headings, then
-   call `ticket_rules` with `rules` holding the whole file. godmode shows it to them and
-   saves `ticket-filing.md` on their yes; `setup_finish` adds it to the conventions.
+   arguments. It learns how tickets are filed, the project's own word first:
+   - **Written rules.** It looks in the repo (issue templates, ticket or filing docs, a
+     ticket section of `CONTRIBUTING.md`, `AGENTS.md` or `CLAUDE.md`) and in Jira (each
+     issue type's description template). When it finds any, it hands them to you with the
+     pattern in the team's tickets for the gaps: write `ticket-filing.md` from them under
+     the checklist headings, then call `ticket_rules` with `rules`, `summary` (a few plain
+     sentences, one per kind of ticket) and `source`. If the conventions files you read in
+     step 2 say how tickets are filed and the tool did not list them, do the same with them.
+   - **The team's pattern.** Otherwise it reads the latest tickets of everyone on the
+     project, shows the person a short summary (one sentence per issue type), and asks each
+     "?" item after their yes.
+   - **The person.** With no clear pattern, it asks them how to file, offering godmode's
+     basic ticket template first, then describing it in their words, then no rules.
+   The checklist is fixed: the issue type per kind of work, where a new ticket goes, the
+   parent, the assignee, the fields per type, the title convention, the description
+   template, and labels and components when used. When the person types corrections or a
+   description, the tool hands you their words and a draft: rewrite it with their words,
+   keeping its headings, then call `ticket_rules` with `rules` and `summary`. godmode shows
+   the summary and saves `ticket-filing.md` on their yes; `setup_finish` adds it to the
+   conventions.
 
 4. **Conventions**, by your judgement in step 2:
    - **none**: call `setup_write_preset` with no `pieces`. It writes every required
@@ -164,6 +184,9 @@ person's own and still open, and the confirm), then `setup_finish` with no argum
 When `setup_finish` succeeds, reply with at most five lines: where the note is, which
 conventions the loop follows and whether you adopted, filled in or wrote them, the
 person's main choices, and anything the person should look at (a placeholder you could
-not fill, a contradiction you found, a warning `setup_finish` gave). Quote each saved
+not fill, a contradiction inside the project's conventions, a warning `setup_finish`
+gave). Never list a clash between the person's own rules and godmode's loop: setup asked
+each one, and their answer is saved. Leave out anything about other tools or connectors
+(an endpoint being retired, a connector to re-add): it is not godmode's setup. Quote each saved
 value exactly as `setup_finish`'s answer gives it ("Saved for the team: ..."), never
 from your own memory of what was typed: the note holds what godmode saved.
