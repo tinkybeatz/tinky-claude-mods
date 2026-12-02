@@ -1,13 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ToolSpec } from 'claude-code'
 
-import type { GodmodeMode, SetupRun } from '../types'
+import type { GodmodeMode, SetupRun, SummaryBlock } from '../types'
 import { jiraBoardData, plainError } from './jira'
 import type { BoardData, FieldMeta } from './jira'
 import { trackerKindOf } from './tickets'
 import { claudeDirOf, conventionsDirOf, fingerprintOf, notePath, projectOf, readNote, STORAGE_MODES, writeSharedNote } from './storage'
 import type { Answer, Project, StorageMode } from './storage'
-import { logLines, questionText } from './ui-text'
+import { askGodmode, showingBlock } from './ask-block'
 
 /*
  * The ticket-filing rules (D74, D76, D79): the decisions godmode makes every time it files a
@@ -583,9 +583,28 @@ const rulesPathOf = (place: Place) => notePath(place.project, `${place.dir}/${TI
 /** Asks one question, on one line; undefined when nobody could answer. */
 async function ask($: EngineInterface, question: string, options: string[], header: string): Promise<string | undefined> {
   try {
-    return await $.ui.ask(questionText(question), { options, header })
+    return await askGodmode($, question, { options, header })
   } catch {
     return undefined
+  }
+}
+
+const DETAIL_LINE = /^Every detail goes in (.+?)\.?$/
+
+/**
+ * Ticket rules as a shown summary (D81): each sentence a line of its own, "Asked next" marked
+ * open, and the file named in the last sentence as where the detail is.
+ */
+export const ticketBlockOf = (title: string, lines: readonly string[]): Omit<SummaryBlock, 'shownIn'> => {
+  const kept = lines.map(line => line.trimEnd()).filter(line => line.trim() !== '')
+  const detail = kept.map(line => DETAIL_LINE.exec(line)?.[1]).find(path => path !== undefined)
+  const [intro, ...rest] = kept
+  const rows = rest.filter(line => !DETAIL_LINE.test(line)).map(line => ({ area: '', text: line, ...(line.startsWith('Asked next:') ? { isOpen: true } : {}) }))
+  return {
+    title,
+    sections: [{ ...(intro === undefined ? {} : { heading: intro }), rows }],
+    ...(detail === undefined ? {} : { detail }),
+    lines: [...kept],
   }
 }
 
@@ -643,12 +662,15 @@ const toModel = (said: string, draft: string) =>
 
 /** Shows the rules (their summary when there is one) and saves them on the person's yes; a correction goes back to the model. */
 async function saveRules($: EngineInterface, place: Place, rules: string, summary?: readonly string[]): Promise<string> {
-  logLines($, summary === undefined || summary.length === 0 ? rules : summary.join('\n'))
-  const answer = await ask($, 'Save these ticket rules?', [SAVE, CORRECT], 'Ticket rules')
+  const shown = summary === undefined || summary.length === 0 ? ['The ticket rules to save:', ...rules.split('\n')] : summary
+  const { answer, said } = await showingBlock($, ticketBlockOf('Ticket rules to save', shown), async () => {
+    const answer = await ask($, 'Save these ticket rules?', [SAVE, CORRECT], 'Ticket rules')
+    if (answer !== CORRECT) return { answer }
+    return { answer, said: await ask($, 'What should change? Type it under Other.', ['Save them as they are', 'Not yet'], 'Ticket rules') }
+  })
   if (answer === undefined) return NOBODY
   if (answer === SAVE) return writeRules($, place, rules)
   if (answer === CORRECT) {
-    const said = await ask($, 'What should change? Type it under Other.', ['Save them as they are', 'Not yet'], 'Ticket rules')
     if (said === undefined) return NOBODY
     if (said === 'Save them as they are') return writeRules($, place, rules)
     if (said === 'Not yet') return 'The person did not save these rules. Ask what to change, then call ticket_rules with the new `rules`.'
@@ -726,13 +748,16 @@ async function askHowToFile($: EngineInterface, place: Place, project: string, w
 /** The tickets' pattern, as a short summary the person confirms; then each "?" item is asked, and the rules saved. */
 async function confirmPattern($: EngineInterface, place: Place, data: BoardData, items: readonly ChecklistItem[]): Promise<string> {
   const how = `read from the team's latest ${data.team.length} tickets`
-  logLines($, summaryLinesOf(items, `How tickets are filed in ${data.project}, ${how}:`, rulesPathOf(place)).join('\n'))
-  const seen = await ask($, `Is this how tickets are filed in ${data.project}? Items "asked next" come right after.`, ['Yes', CORRECT, BASIC], 'Ticket rules')
+  const found = ticketBlockOf(`How tickets are filed in ${data.project}`, summaryLinesOf(items, `How tickets are filed in ${data.project}, ${how}:`, rulesPathOf(place)))
+  const { seen, fixes } = await showingBlock($, found, async () => {
+    const seen = await ask($, `Is this how tickets are filed in ${data.project}? Items "asked next" come right after.`, ['Yes', CORRECT, BASIC], 'Ticket rules')
+    if (seen !== CORRECT) return { seen }
+    return { seen, fixes: await ask($, 'What should change? Type it under Other.', ['Keep it as it is', ITEM_BY_ITEM], 'Ticket rules') }
+  })
   if (seen === undefined) return NOBODY
   const draft = checklistFile(items, data.project, `${how}, then confirmed by the person`)
   if (seen === BASIC) return useBasic($, place, data.project, data.types)
   if (seen === CORRECT) {
-    const fixes = await ask($, 'What should change? Type it under Other.', ['Keep it as it is', ITEM_BY_ITEM], 'Ticket rules')
     if (fixes === undefined) return NOBODY
     if (fixes === ITEM_BY_ITEM) return explain($, place, data.project)
     if (fixes !== 'Keep it as it is') return toModel(fixes, draft)

@@ -10,7 +10,7 @@ import { claudeDirOf, noteDir, notePath, pathId, readNote, REPO_FOLDER } from '.
 import type { NoteLookup, Project } from './storage'
 import { TICKET_RULES_FILE } from './ticket-rules'
 import { TRY_RECORDS_KEY } from './try'
-import { logLines } from './ui-text'
+import { askGodmode, showingBlock } from './ask-block'
 
 /*
  * `/godmode reset` (0.8.2): every trace godmode left in the current project, listed first and
@@ -277,10 +277,12 @@ export const CANCEL = 'Cancel'
 export async function runReset($: EngineInterface, project: Project, isTrying: boolean, stopTry: () => Promise<unknown>) {
   const plan = await resetPlan($, project, isTrying)
   if (isEmptyPlan(plan)) return 'godmode has nothing to wipe in this project: it was never set up here.'
-  logLines($, planLines(plan, project).join('\n'))
+  const lines = planLines(plan, project)
+  const [intro, ...rest] = lines
+  const block = { title: 'What reset wipes', sections: [{ ...(intro === undefined ? {} : { heading: intro }), rows: rest.map(line => ({ area: '', text: line })) }], lines }
   let answer: string
   try {
-    answer = await $.ui.ask('Wipe all of this?', { options: [WIPE, CANCEL], header: 'Reset' })
+    answer = await showingBlock($, block, () => askGodmode($, 'Wipe all of this?', { options: [WIPE, CANCEL], header: 'Reset' }))
   } catch {
     answer = CANCEL
   }

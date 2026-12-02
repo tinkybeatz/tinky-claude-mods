@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ToolSpec } from 'claude-code'
 
-import type { GodmodeMode, IndicatorStyle, ScanFacts, SetupRun, SetupScope } from '../types'
+import type { GodmodeMode, IndicatorStyle, ScanFacts, SetupRun, SetupScope, SummaryBlock, SummaryRow } from '../types'
 import {
   answerChanges,
   applyChange,
@@ -21,13 +21,14 @@ import { answerIssueLines, checkAnswer, savedAnswers } from './answers'
 import { branchPatternOfAnswers, exampleBranchOf } from './branch-pattern'
 import { answerFindings, auditBrief, auditNote, auditText } from './audit'
 import { indicatorOf } from './indicator'
-import { logLines, questionText } from './ui-text'
+import { askGodmode, showingBlock } from './ask-block'
+import { questionText } from './ui-text'
 import { jiraSetup, personalJiraQuestions } from './jira'
 import { branchPatternFoundOf, liveFactsOf } from './live-facts'
 import { endUnfinishedSetup } from './off'
 import { openGodmodePane } from './pane'
 import { finalReviewOf, toNoteAnswers, NO_LIVE_FACTS, WORKING_KEYS, prefill, PROJECT_RULES_FILE, projectRulesText, ownRulesIn, suggestedReview, summaryLines, summaryText, workingAnswersOf } from './project-rules'
-import type { AreaFiles, LiveFacts, Source } from './project-rules'
+import type { AreaFiles, LiveFacts, Source, SummaryLine } from './project-rules'
 import {
   APPROVALS_QUESTION,
   ATTRIBUTION,
@@ -325,7 +326,7 @@ async function factsOf($: EngineInterface, project: Project) {
 /** Asks one question in godmode's own dialog (D66's way of asking); undefined when nobody could answer. */
 async function askQuestion($: EngineInterface, question: Question) {
   try {
-    return await $.ui.ask(questionText(question.question), { options: question.choices.map(choice => choice.label), header: question.header, multiSelect: question.multiSelect })
+    return await askGodmode($, question.question, { options: question.choices.map(choice => choice.label), header: question.header, multiSelect: question.multiSelect })
   } catch {
     return undefined
   }
@@ -427,9 +428,14 @@ const areaFilesOf = (facts: ScanFacts, answers: Readonly<Record<string, Answer>>
   }
 }
 
-/** Logs the summary (D78), one line per call, under its heading. */
-function logSummary($: EngineInterface, facts: ScanFacts, working: Readonly<Record<string, Answer>>, sources: Readonly<Record<string, Source>>, heading: string) {
-  logLines($, [heading, ...summaryText(summaryLines(facts, working, sources, areaFilesOf(facts, working)))].join('\n'))
+/** The summary's lines (D78) as rows of a shown summary (D81): a "?" or a value asked next is open. */
+const summaryRowsOf = (lines: readonly SummaryLine[]): SummaryRow[] =>
+  lines.map(line => ({ area: line.area, text: line.text, source: line.source, isOpen: line.source === '?' || line.text.includes('asked next') }))
+
+/** The summary (D78) as a shown summary (D81): `title` heads it in the side pane and the dialog, `heading` in the transcript lines. */
+const summaryBlockOf = (title: string, heading: string, facts: ScanFacts, working: Readonly<Record<string, Answer>>, sources: Readonly<Record<string, Source>>): Omit<SummaryBlock, 'shownIn'> => {
+  const lines = summaryLines(facts, working, sources, areaFilesOf(facts, working))
+  return { title, sections: [{ rows: summaryRowsOf(lines) }], lines: [heading, ...summaryText(lines)] }
 }
 
 /**
@@ -474,14 +480,14 @@ type Confirm = { kind: 'save' } | { kind: 'groups'; picked: string[] } | { kind:
 async function askConfirm($: EngineInterface, groups: readonly { label: string }[]): Promise<Confirm> {
   let answer: string
   try {
-    answer = await $.ui.ask('Save these settings, or change something first?', { options: [SAVE, CHANGE], header: 'Setup' })
+    answer = await askGodmode($, 'Save these settings, or change something first?', { options: [SAVE, CHANGE], header: 'Setup' })
   } catch {
     return { kind: 'unasked' }
   }
   if (answer === SAVE) return { kind: 'save' }
   let picked: string
   try {
-    picked = await $.ui.ask('What should change? Pick the parts, or say it under Other.', { options: groups.map(group => group.label), header: 'Change', multiSelect: true })
+    picked = await askGodmode($, 'What should change? Pick the parts, or say it under Other.', { options: groups.map(group => group.label), header: 'Change', multiSelect: true })
   } catch {
     return { kind: 'unasked' }
   }
@@ -536,8 +542,8 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
   }
   let state = settle()
   const liveQuestions = liveQuestionsOf(live, { ...team, ...person })
-  logSummary($, facts, state.working, state.sources, 'godmode found this, and your two answers pre-fill the rest. Each "?" is asked next:')
-  await ask(openQuestionsOf(facts, scope, state.open, extras, true, liveQuestions), known)
+  const found = summaryBlockOf('What godmode found: each "?" is asked next', 'godmode found this, and your two answers pre-fill the rest. Each "?" is asked next:', facts, state.working, state.sources)
+  await showingBlock($, found, () => ask(openQuestionsOf(facts, scope, state.open, extras, true, liveQuestions), known))
   // An answer given for an item the scan settled wins over the scan, read through its own question.
   Object.assign(person, leftoverGiven(facts, extras, known, person))
   state = settle()
@@ -547,8 +553,8 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
       notes.push('The summary was changed several times; the last version is saved, and `/godmode setup` changes it later.')
       break
     }
-    logSummary($, facts, state.working, state.sources, 'godmode setup: what it will save.')
-    const answer = await askConfirm($, groups)
+    const saving = summaryBlockOf('What setup will save', 'godmode setup: what it will save.', facts, state.working, state.sources)
+    const answer = await showingBlock($, saving, () => askConfirm($, groups))
     if (answer.kind === 'save') break
     if (answer.kind === 'unasked') {
       throw new UnaskedError(
@@ -1303,14 +1309,20 @@ async function changeFinish($: EngineInterface, input: Record<string, unknown>) 
   const team = found.shared.storage === 'committed' && isShared ? ' The team\'s half is committed: the others get it once the change is committed.' : ''
   let answer: string
   try {
-    // The rules as they will stand (D78), then the changes, each in log lines above the dialog, so the question itself is never cut off.
+    // The changes first, then the rules as they will stand (D78), shown with the question (D81), so the question itself is never cut off.
+    const changes: Omit<SummaryBlock, 'shownIn'> = {
+      title: 'Setup changes to save',
+      sections: [{ rows: lines.map(line => ({ area: '', text: line })) }],
+      lines: [`The setup changes to save:`, ...lines.map(line => `- ${line}`)],
+    }
+    let shown = changes
     if (isRulesChange(change?.topics ?? [])) {
       const facts = await factsOf($, project)
       const marked: Record<string, Source> = Object.fromEntries(Object.keys(after).map(key => [key, changedKeys.has(key) ? 'you' : 'saved']))
-      logSummary($, facts, { ...workingAnswersOf(after), ...after }, marked, 'The project rules after this change:')
+      const rules = summaryBlockOf('The project rules after this change', 'The project rules after this change:', facts, { ...workingAnswersOf(after), ...after }, marked)
+      shown = { ...changes, sections: [...changes.sections, ...rules.sections.map(section => ({ ...section, heading: rules.title }))], lines: [...rules.lines, ...changes.lines] }
     }
-    logLines($, `The setup changes to save:\n${lines.map(line => `- ${line}`).join('\n')}`)
-    answer = await $.ui.ask(`Save the setup changes shown above?${team}`, { options: [SAVE, CHANGE, 'Discard'], header: 'Save setup' })
+    answer = await showingBlock($, shown, () => askGodmode($, `Save the setup changes shown?${team}`, { options: [SAVE, CHANGE, 'Discard'], header: 'Save setup' }))
   } catch {
     await endChangeSetup($, found, `godmode: the setup change ended, as nobody could answer whether to save it. Nothing was saved. ${BACK_TO_CODING}`)
     throw new SetupError(`godmode could not ask the person whether to save (a headless run, or the question was dismissed). Nothing was saved. ${BACK_TO_CODING} Tell the person the changes in plain words; \`/godmode setup\` starts the change again once they can answer.`)

@@ -953,3 +953,21 @@ D69)" notes above mark where D69-D73 change earlier decisions.
     branch from before the record counts only under a pattern with a fixed folder
     (`godmode/`). A note from before D80 reads its prefix as `<prefix>{key}-{slug}`, and
     `update` offers the new question, with the pattern the project shows suggested first.
+
+- **D81. Summaries show with the question, not as a wall of transcript lines — decided by
+  Gael 2026-12-02.** The setup summary, the ticket rules, the changes a setup change saves
+  and what a reset wipes were each logged one line per `$.ui.log` call, so they stood as
+  many unsorted "godmode:" rows above the prompt, hard to read.
+  - **Whole in the side pane.** While godmode's question is open, its side pane draws the
+    summary at the top in a red-bordered box: area names in a bold column, values wrapped
+    beside them, sources dimmed, open items ("?", asked next) in yellow, and the file with
+    the full detail when there is one. The transcript gets one line saying so. The summary
+    goes once the question is answered.
+  - **A head in the dialog.** godmode's own dialog, and no other, carries a short head of
+    the summary above the question. A dialog takes at most 12 rows on the terminal (48 on
+    desktop, VS Code and mobile), counted a row per line and one more per 40 columns, so
+    the head is the title, the open items first, as many other lines as fit (each cut to
+    one row when they do not all fit) and a line saying where the rest is. With the pane
+    showing it all, the head keeps to the title and the open items.
+  - **Lines only as the fallback.** With no side pane up (another indicator, or a terminal
+    too narrow to place it), the transcript lines stay as the full summary, as before.

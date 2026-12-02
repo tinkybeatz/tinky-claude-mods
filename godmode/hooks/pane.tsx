@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, AgentSpawnInput, EngineInterface, On, TurnStepResult } from 'claude-code'
 
-import type { DispatchedAgent, GodmodeMode, IndicatorStyle, PaneLimit, PaneRow, PaneRowKind, PaneTab, PaneTicket, TryRun } from '../types'
+import type { DispatchedAgent, GodmodeMode, IndicatorStyle, PaneLimit, PaneRow, PaneRowKind, PaneTab, PaneTicket, SummaryBlock, SummaryRow, TryRun } from '../types'
 import { jiraRecorded } from './jira'
 import { allowedOf, loopContextOf, readFixRounds, readVerdicts } from './loop'
 import type { LoopCache } from './loop'
@@ -67,6 +67,7 @@ const limits = atom({ plugin: 'godmode', key: 'paneLimits' } as const, [] as Pan
 const collapsed = atom({ plugin: 'godmode', key: 'paneCollapsed' } as const, { agent: false, shell: false } as Record<PaneRowKind, boolean>)
 const tickets = atom({ plugin: 'godmode', key: 'paneTickets' } as const, [] as PaneTicket[])
 const fallback = atom({ plugin: 'godmode', key: 'paneFallback' } as const, false)
+const askBlock = atom({ plugin: 'godmode', key: 'askBlock' } as const, null as SummaryBlock | null)
 
 /** The docked pane's width as last drawn; the render hook records it, since no `$` call reports it. */
 let measuredColumns: number | undefined
@@ -82,6 +83,15 @@ const firstLine = (text: string) => text.split('\n')[0]?.trim() ?? ''
 async function isPaneOn($: EngineInterface) {
   return (await read($, isOn)) === true && (await read($, indicator)) === 'pane'
 }
+
+/** Whether the side pane is up and drawn now: godmode's indicator, placed, and the pane the surface shows. */
+export async function isSidePaneShown($: EngineInterface) {
+  if (!(await isPaneOn($)) || (await read($, fallback))) return false
+  return (await $.ui.panes()).some(pane => pane.id === PANE_ID && pane.isPlaced && pane.isShown)
+}
+
+/** The area column's width in the pane's summary: the longest area, up to this. */
+const SUMMARY_AREA_COLUMNS = 12
 
 async function upsert($: EngineInterface, id: string, patch: (row: PaneRow | undefined) => PaneRow | undefined) {
   await update($, rows, list => {
@@ -565,6 +575,54 @@ export function registerPane(on: On) {
       )
     }
 
+    // The summary of the question godmode has open (D81), whole, above everything else.
+    const summary = await read($, askBlock)
+    const summaryRows = summary === null ? [] : summary.sections.flatMap(section => section.rows)
+    const areaColumns = Math.min(SUMMARY_AREA_COLUMNS, Math.max(0, ...summaryRows.map(row => row.area.length)))
+    const summaryLine = (row: SummaryRow, index: number) => (
+      <Box key={`summary-${index}`} flexDirection="row" gap={1}>
+        {areaColumns > 0 && (
+          <Box width={areaColumns} flexShrink={0}>
+            {row.isOpen === true ? (
+              <Text bold color={WAITS_COLOR} wrap="truncate-end">
+                {row.area}
+              </Text>
+            ) : (
+              <Text bold wrap="truncate-end">
+                {row.area}
+              </Text>
+            )}
+          </Box>
+        )}
+        <Box flexShrink={1} flexGrow={1}>
+          <Text>
+            {row.isOpen === true ? <Text color={WAITS_COLOR}>{row.text}</Text> : <Text>{row.text}</Text>}
+            {row.source !== undefined && <Text dimColor>{`  ${row.source}`}</Text>}
+          </Text>
+        </Box>
+      </Box>
+    )
+    let summaryIndex = 0
+    const summarySection = summary === null ? undefined : (
+      <Box flexDirection="column" marginBottom={OUTER_Y} borderStyle="round" borderColor={HEADER_COLOR} paddingX={INNER_X}>
+        <Text bold color={HEADER_COLOR}>
+          {summary.title}
+        </Text>
+        {summary.sections.map((section, sectionIndex) => (
+          <Box key={`summary-section-${sectionIndex}`} flexDirection="column" marginTop={sectionIndex === 0 ? 0 : OUTER_Y}>
+            {section.heading !== undefined && (
+              <Text dimColor bold>
+                {section.heading}
+              </Text>
+            )}
+            {section.rows.map(row => summaryLine(row, summaryIndex++))}
+          </Box>
+        ))}
+        {summary.detail !== undefined && <Text dimColor>{`Full detail: ${summary.detail}`}</Text>}
+        <Text dimColor>Answer in the question dialog.</Text>
+      </Box>
+    )
+
     return (
       <Box flexDirection="column" width={width} minHeight={e.props.scroll.bodyRows} paddingX={OUTER_X} paddingY={OUTER_Y}>
         <Text color={HEADER_COLOR}>{'━'.repeat(lineColumns)}</Text>
@@ -574,6 +632,7 @@ export function registerPane(on: On) {
           </Text>
           <Text dimColor>{` · ${currentMode}`}</Text>
         </Box>
+        {summarySection}
         {waiting.length > 0 && (
           <Box flexDirection="column" marginBottom={OUTER_Y}>
             <Text bold color={WAITS_COLOR}>{`Waits on you (${waiting.length})`}</Text>

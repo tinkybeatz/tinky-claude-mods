@@ -63,7 +63,9 @@ and the rules are kept in plain language in `project-rules.md`, which you can ed
 setups keep working; `/godmode setup` offers the two questions and maps the old answers
 for your yes. godmode shows that it is on with its own side pane by default, or with a mode
 label, a hint tag or a band (what waits on you, its tickets, a running try, its agents and shells);
-change it with `/godmode setup`. While godmode's side pane is up, the dispatch panel steps
+change it with `/godmode setup`. Since 0.9.2, the setup summary and the other lists godmode
+asks you to confirm show in that side pane, with a short head in the question's dialog,
+instead of many lines above the prompt. While godmode's side pane is up, the dispatch panel steps
 aside, and it comes back afterwards.
 Since 0.9.0, setup also asks who gives the last review before a PR merges: a person (godmode's
 reviewer reviews first and posts its findings as a PR comment, then a person approves on

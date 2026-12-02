@@ -194,6 +194,44 @@ export interface PaneTicket {
   waits?: string
 }
 
+/** One line of a summary godmode shows before a question: an area, its value, where the value came from. */
+export interface SummaryRow {
+  /** The area's name; empty for a line that carries on the area above, or stands alone. */
+  area: string
+  text: string
+  /** `scan`, `you`, `careful`, ...: where the value came from. */
+  source?: string
+  /** Still open: asked next. */
+  isOpen?: boolean
+}
+
+/** A group of summary lines under an optional heading. */
+export interface SummarySection {
+  heading?: string
+  rows: SummaryRow[]
+}
+
+/**
+ * A summary the person reads before answering godmode's question (D81): drawn in the side pane
+ * and, as far as it fits, in the question's dialog; `lines` is the same as transcript lines, for
+ * when neither can show it.
+ */
+export interface SummaryBlock {
+  title: string
+  sections: SummarySection[]
+  /** The file that holds the full detail, when there is one. */
+  detail?: string
+  lines: string[]
+  /** Where the whole summary shows while the question is open: the side pane, or the transcript lines above. */
+  shownIn?: 'pane' | 'log'
+}
+
+/** godmode's own question while its dialog is open, so only that dialog carries the summary. */
+export interface PendingAsk {
+  question: string
+  header: string
+}
+
 declare module 'claude-code' {
   interface PluginState {
     godmode: {
@@ -239,6 +277,10 @@ declare module 'claude-code' {
       unlocks: Unlock[]
       /** The app `/godmode try` runs, until `/godmode try stop`, the next try or the session's end; null when none. */
       tryRun: TryRun | null
+      /** The summary shown with godmode's questions right now (D81); null when none. */
+      askBlock: SummaryBlock | null
+      /** godmode's own question whose dialog is open; null when none. */
+      askPending: PendingAsk | null
     }
   }
 }

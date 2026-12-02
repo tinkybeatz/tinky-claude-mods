@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, TurnStepChunk, TurnStepResult } from 'claude-code'
 
 import type { GodmodeMode, IndicatorStyle, SetupScope } from '../types'
+import { clearAskBlock, registerAskBlock } from './ask-block'
 import { NO_GIT_LINE } from './host'
 import { indicatorOf, registerIndicator } from './indicator'
 import { answerIssueLines } from './answers'
@@ -269,6 +270,7 @@ export const register: Register = on => {
   // The "godmode is on" indicator (D68), drawn by `indicator.tsx`, and the side pane, by `pane.tsx`.
   registerIndicator(on)
   registerPane(on)
+  registerAskBlock(on)
 
   // The person's own close of the side pane is "godmode off" (0.8.3); godmode's own close at `/godmode off` is a plugin close, and passes.
   on('ui.close', async ($, e, next) => {
@@ -290,6 +292,8 @@ export const register: Register = on => {
     if ((await read($, isOn)) === true) await registerTicketTools($)
     // A try the old copy of the module started died with it; free its port.
     await forgetStaleTry($, tries).catch(() => undefined)
+    // A question a reload or crash left open has no dialog any more: its summary goes too.
+    await clearAskBlock($)
     startPaneClock($)
     return next(e)
   })
