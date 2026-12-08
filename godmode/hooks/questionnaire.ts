@@ -288,7 +288,7 @@ export const TRACKER: Question = {
   key: 'tracker',
   header: 'Tracker',
   question:
-    'Which tracker holds the tickets? None keeps them as markdown files godmode manages. For another tracker, pick Other and name it (Linear, GitHub Issues, ...).',
+    'Which tracker holds the tickets? None keeps them as markdown files godmode manages. Under Other, paste any link to your board or to one of its tickets and godmode finds the rest, or name another tracker (Linear, GitHub Issues, ...).',
   choices: [
     { label: 'None (markdown)', value: 'none' },
     { label: 'Jira', value: 'jira' },
@@ -296,8 +296,10 @@ export const TRACKER: Question = {
   half: 'shared',
   freeText: (text): Record<string, Answer> => {
     const kind = trackerKindOf(text)
-    if (kind === undefined) return { tracker: 'other', trackerName: text.trim() }
-    return { tracker: kind }
+    if (kind !== undefined) return { tracker: kind }
+    // A link to a board or a ticket, or a sentence naming Jira, is the tracker and where to look for the board (D83).
+    if (/atlassian\.net|\/browse\/[A-Za-z][A-Za-z0-9_]*-\d+|\bjira\b/i.test(text)) return { tracker: 'jira', trackerLink: text.trim() }
+    return { tracker: 'other', trackerName: text.trim() }
   },
 }
 

@@ -94,7 +94,7 @@ const project: Rule = {
   topic: 'jira',
   check: value => {
     const key = jiraProjectKeyOf(value)
-    return key === undefined ? bad(`${shown(value)} is not a Jira project key: type the key (PROD), or paste a link to the project's board or to one of its issues`) : ok(key)
+    return key === undefined ? bad(`godmode could not tell which Jira project ${shown(value)} is: paste a link to its board or to one of its tickets, or type its name as Jira shows it`) : ok(key)
   },
 }
 

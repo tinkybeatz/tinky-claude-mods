@@ -768,7 +768,7 @@ test('setup with Jira: the one server is used unasked, the site read, the projec
   await setUp($)
 
   expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira mapping', 'Code review', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'Attribution', 'Branches', 'Setup'])
-  expect(setup.offered['Jira project']).toEqual(['APP (App)', 'OPS (Ops)'])
+  expect(setup.offered['Jira project']).toEqual(['App (APP)', 'Ops (OPS)'])
   expect(setup.offered['QA waiting']).toEqual(['In QA', 'To Do', 'In Progress', 'Code Review'])
   expect(setup.offered['QA pass']).toEqual(['QA passed', 'Done', 'To Do', 'In Progress'])
   const shared = sharedNote(setup.world).answers
@@ -913,6 +913,67 @@ test('messy Jira answers: with no site listed, a bare site name is saved as its 
 
   expect(setup.asked.slice(3, 7)).toEqual(['Tracker', 'Jira site', 'Jira project', 'Jira mapping'])
   expect(sharedNote(setup.world).answers).toMatchObject({ jiraCloudId: 'acme.atlassian.net', jiraProject: 'APP' })
+})
+
+/** The pretend board with tickets in both of its projects, so each has statuses to read. */
+const twoBoards = () => {
+  const jira = appBoard()
+  for (const [index, status] of ['To Do', 'In Progress', 'Code Review', 'Done'].entries()) jira.issues.set(`OPS-${index + 1}`, { key: `OPS-${index + 1}`, summary: `Chore ${index + 1}`, status })
+  return jira
+}
+
+/** A repo whose branches and commits name tickets of one project. */
+const namingTickets = (world: World, project: string) => {
+  world.answer = run => {
+    if (run.argv.includes('for-each-ref')) return { exitCode: 0, stdout: `main\n${project}-3-export\norigin/${project}-5-totals\n` }
+    return run.argv.join(' ').startsWith('git log -300') ? { exitCode: 0, stdout: `${project}-3 Add export\n${project}-5 Totals\nBump deps\n` } : undefined
+  }
+  return world
+}
+
+test('setup with Jira and nothing said: the board is found from the ticket keys the repo names, and shown once with where it came from (D83)', async ($, on) => {
+  const setup = mount(on, namingTickets(webApp(), 'APP'), { Tracker: 'Jira', 'Jira mapping': 'Keep it' }, beneath => mountJira(beneath, twoBoards()))
+
+  await setUp($)
+
+  expect(setup.asked).not.toContain('Jira site')
+  expect(setup.asked).not.toContain('Jira project')
+  const shown = setup.texts[setup.asked.indexOf('Jira mapping')] ?? ''
+  expect(shown).toContain('godmode found your board without asking: App (APP) on acme.atlassian.net, from the ticket keys in this repo\'s branches and commits (APP-3).')
+  expect(shown).toContain('todo is "To Do"')
+  expect(sharedNote(setup.world).answers).toMatchObject({ tracker: 'jira', jiraProject: 'APP', jiraTodoStatus: 'To Do', jiraDoneStatus: 'Done' })
+})
+
+test('setup with a link pasted in place of the tracker\'s name: Jira is the tracker, and the site and project come from the link (D83)', async ($, on) => {
+  const setup = mount(on, webApp(), { Tracker: 'https://acme.atlassian.net/browse/OPS-2', 'Jira mapping': 'Keep it' }, beneath => mountJira(beneath, twoBoards()))
+
+  await setUp($)
+
+  expect(setup.asked).not.toContain('Jira project')
+  expect(setup.texts[setup.asked.indexOf('Jira mapping')]).toContain('godmode found your board without asking: Ops (OPS) on acme.atlassian.net, from what you pasted.')
+  const shared = sharedNote(setup.world).answers
+  expect(shared).toMatchObject({ tracker: 'jira', jiraCloudId: '0c5e2f7a-1d3b-4e8f-9a6c-2b7d4e1f3a90', jiraProject: 'OPS' })
+  // The link was where to look, not an answer to keep.
+  expect(Object.keys(shared)).not.toContain('trackerLink')
+})
+
+test('setup with Jira and a project named in a sentence: its name is enough, no key is asked for (D83)', async ($, on) => {
+  const setup = mount(on, webApp(), { Tracker: 'Jira', 'Jira project': 'the ops one', 'Jira mapping': 'Keep it' }, beneath => mountJira(beneath, twoBoards()))
+
+  await setUp($)
+
+  expect(setup.asked.filter(header => header === 'Jira project')).toHaveLength(1)
+  expect(setup.texts[setup.asked.indexOf('Jira project')]).not.toMatch(/\bkey\b/)
+  expect(sharedNote(setup.world).answers).toMatchObject({ jiraProject: 'OPS', jiraTodoStatus: 'To Do' })
+})
+
+test('setup with Jira: a board godmode found is the person\'s to change, and the one they name is read instead (D83)', async ($, on) => {
+  const setup = mount(on, namingTickets(webApp(), 'APP'), { Tracker: 'Jira', 'Jira mapping': 'Change something', 'Jira project': 'Ops (OPS)' }, beneath => mountJira(beneath, twoBoards()))
+
+  await setUp($)
+
+  expect(setup.asked.slice(setup.asked.indexOf('Jira mapping'), setup.asked.indexOf('Jira mapping') + 2)).toEqual(['Jira mapping', 'Jira project'])
+  expect(sharedNote(setup.world).answers).toMatchObject({ jiraProject: 'OPS' })
 })
 
 test('messy commands: a test command naming no script is asked again, and backticks and spaces are taken off', async ($, on) => {

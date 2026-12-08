@@ -3,6 +3,8 @@ import type { EngineInterface } from 'claude-code'
 import { topicOf } from './answers'
 import type { AnswerRepair } from './answers'
 import { pendingUpdates } from './change-setup'
+import { jiraRuleChecks } from './jira'
+import type { RuleCheck } from './learned'
 import { COMMAND_KEYS, commandKey, scanProject } from './scan'
 import { fingerprintOf, godmodeVersionOf, notePath } from './storage'
 import type { Answer, NoteLookup, Project } from './storage'
@@ -25,8 +27,14 @@ export type AnswerFinding = { key: string; problem: string; topic?: string }
 /** One thing the audit found to fix, with how. */
 export type AuditIssue = { what: string; fix: string }
 
-/** What the audit found: how many checks hold, what to fix, and what to consider adding. */
-export type AuditReport = { held: number; issues: AuditIssue[]; suggestions: string[]; version: string }
+/** What the audit found: how many checks hold, what to fix, what to consider adding, and the rules godmode learned (D83). */
+export type AuditReport = { held: number; issues: AuditIssue[]; suggestions: string[]; version: string; learned?: string[] }
+
+/** One learned rule as the audit's report lists it. */
+const learnedLine = (check: RuleCheck) => {
+  const state = { holds: 'holds', relearned: 'learned again just now', stale: 'no longer works', unchecked: 'not tried' }[check.state]
+  return `- to ${check.says}: ${check.how}, ${state} (${check.detail})`
+}
 
 const answersOf = (found: FoundNote) => ({ ...found.shared.answers, ...(found.personal?.answers ?? {}) })
 
@@ -110,6 +118,12 @@ export async function auditNote($: EngineInterface, project: Project, found: Fou
     const isThere = rules === NO_TICKET_RULES || (rules !== undefined && (await $.fs.exists(rules.startsWith('/') ? rules : `${project.root}/${rules}`).catch(() => false)))
     if (!isThere) issues.push({ what: `${TICKET_RULES_FILE} is missing for this Jira project`, fix: 'learn the ticket rules: setup_questionnaire with `change: ["tickets"]`, then ticket_rules' })
   }
+  // The rules godmode learned about the tracker's tools (D83): each read is made again, and learned again when it no longer matches.
+  const checks = answers.tracker === 'jira' ? await jiraRuleChecks($, answers, project).catch(() => []) : []
+  const learned = typeof checks === 'string' ? [] : checks
+  for (const check of learned.filter(candidate => candidate.state === 'stale')) {
+    issues.push({ what: `godmode's learned way to ${check.says} no longer works (${check.detail})`, fix: 'check the tracker\'s connector is attached (`/mcp`); godmode learns the rule again the next time it needs it' })
+  }
   const folder = typeof answers.worktreeFolder === 'string' ? answers.worktreeFolder : undefined
   if (folder !== undefined) {
     const path = folder.startsWith('/') ? folder : `${project.root}/${folder}`
@@ -138,16 +152,18 @@ export async function auditNote($: EngineInterface, project: Project, found: Fou
 
   const checked = Object.keys(answers).length + found.shared.conventions.length
   const held = Math.max(0, checked - findings.length - repairs.length - (conventions.issues.length))
-  return { held, issues, suggestions, version }
+  return { held: held + learned.filter(check => check.state === 'holds' || check.state === 'relearned').length, issues, suggestions, version, ...(learned.length === 0 ? {} : { learned: learned.map(learnedLine) }) }
 }
 
 /** The report the person reads: the checks that hold as a count, then each issue with its fix; one line when all is well. */
 export const auditText = (report: AuditReport, where: string) => {
-  if (report.issues.length === 0 && report.suggestions.length === 0) return `godmode audit: all ${report.held} checks hold for godmode ${report.version}.`
+  const learned = report.learned === undefined ? [] : ['Rules godmode learned about this project\'s tools:', ...report.learned]
+  if (report.issues.length === 0 && report.suggestions.length === 0) return [`godmode audit: all ${report.held} checks hold for godmode ${report.version}.`, ...learned].join('\n')
   return [
     `godmode audit of ${where}: ${report.held} checks hold; ${report.issues.length} to fix${report.suggestions.length === 0 ? '' : `, ${report.suggestions.length} to consider`}.`,
     ...report.issues.map((issue, index) => `${index + 1}. ${issue.what}. Fix: ${issue.fix}.`),
     ...report.suggestions.map(suggestion => `- Consider: ${suggestion}.`),
+    ...learned,
     'Nothing has changed. Say which fixes to apply; each is saved only on your yes.',
   ].join('\n')
 }

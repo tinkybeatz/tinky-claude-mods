@@ -1,14 +1,37 @@
 import type { EngineInterface, McpToolResult, ToolInfo } from 'claude-code'
 
 import { jiraProjectKeyOf, jiraSiteOf } from './answers'
+import { auditRules, LearnedError, meet, newCache, UnplacedInput } from './learned'
+import type { Fault, Found, Inputs, LearnContext, MeetOptions, Need, RuleCheck, Seed, Server } from './learned'
 import type { Choice, Question } from './questionnaire'
-import { readNote, trackerDirOf } from './storage'
+import { learnedDirOf, readNote, trackerDirOf } from './storage'
 import type { Answer, Project } from './storage'
 import type { JiraFields, QaResult, TicketBackend, TicketChange, TicketComment, TicketDraft, TicketFilter, TicketHeader, TicketStatus } from './tickets'
+import {
+  ACCOUNT_READ,
+  ISSUE_TYPES_LIST,
+  NEWEST_FIRST,
+  PROJECTS_LIST,
+  RUNNER_TRANSITIONS,
+  runnerTransitionsSeed,
+  SITES_LIST,
+  TICKET_COMMENT,
+  TICKET_COMMENTS,
+  TICKET_CREATE,
+  TICKET_MOVE,
+  TICKET_READ,
+  TICKET_SEARCH,
+  TICKET_TRANSITIONS,
+  TRACKER_NEEDS,
+  TYPE_FIELDS_LIST,
+} from './tracker-needs'
 
 /*
  * The Jira tracker (D23, D24): the four ticket tools mapped onto the Atlassian connector the
  * session has, called from hook code with `$.mcp.call` (spike 10), which asks no permission.
+ * How each call is made and where its answer's fields sit is a learned rule (D83, see
+ * `learned.ts`): the tool names and shapes written here are hints, tried first and kept only
+ * once a real answer bears them out, and learned again when the server stops matching them.
  * Server names differ per person, so the server is found among `$.tool.list()`'s tools, or
  * named by the person's setup answer when several are connected. Jira holds the title and
  * the status; what godmode keeps that Jira has no field for (branch, PR, ready, QA result,
@@ -30,9 +53,6 @@ export const JIRA_TOOLS = {
   sites: 'getAccessibleAtlassianResources',
   projects: 'getVisibleJiraProjects',
 } as const
-
-/** The tools that list a project's issue types and an issue type's fields; only the server with a transitions list has them. */
-const META_TOOLS = { types: 'getJiraProjectIssueTypesMetadata', fields: 'getJiraIssueTypeMetaWithFields' } as const
 
 /** The comment tool, which Atlassian's servers name differently. */
 const COMMENT_TOOLS: readonly string[] = ['addCommentToJiraIssue', 'addOrEditJiraIssueComment']
@@ -217,8 +237,21 @@ async function probeTools($: EngineInterface, server: string, cloudId: string): 
 }
 
 /**
- * The server to call: the one the person's setup named, else the only one connected; a
- * string says what is missing (D25: never a silent fallback).
+ * Atlassian's current connector: the "Atlassian MCP" server, the one with a `discover` tool.
+ * The "Rovo" servers run on endpoints Atlassian is retiring (D82).
+ */
+export const isCurrentServer = (server: JiraServer) => server.tools.has(RUNNER.discover) || /atlassian[ _]mcp$/i.test(server.name.trim())
+
+/** The one current connector among several, which godmode uses when no setup answer names another (D82). */
+const currentAmong = (servers: readonly JiraServer[]) => {
+  const current = servers.filter(isCurrentServer)
+  return current.length === 1 ? current[0] : undefined
+}
+
+/**
+ * The server to call: the one the person's setup named, else the only one connected, else
+ * the one current connector among several; a string says what is missing (D25: never a
+ * silent fallback).
  */
 export const pickServer = (servers: readonly JiraServer[], named: Answer | undefined): JiraServer | string => {
   const wanted = textOf(named)
@@ -226,6 +259,8 @@ export const pickServer = (servers: readonly JiraServer[], named: Answer | undef
   if (picked !== undefined) return picked
   const [only] = servers
   if (servers.length === 1 && only !== undefined) return only
+  const current = wanted === undefined ? currentAmong(servers) : undefined
+  if (current !== undefined) return current
   if (servers.length === 0) {
     return `No Atlassian (Jira) server is connected to this session${wanted === undefined ? '' : ` (the setup named ${wanted})`}, so godmode cannot reach Jira. Connect the Atlassian connector (\`/mcp\`), then try again.`
   }
@@ -327,6 +362,25 @@ class JiraRefused extends JiraError {
   }
 }
 
+/** Jira said the issue does not exist, or this account cannot see it: the one read that means "no such ticket". */
+export class JiraNotFound extends JiraError {}
+
+/** A refusal that says the call itself is wrong (no such tool, arguments the tool does not take), not the board's own no. */
+const SHAPE_FAULT = /invalid arguments|additional properties|required property|unknown tool|unknown operation|no such tool|tool .{0,60}not found|method not found|input validation|invalid_type|unrecognized_keys|invalid params|-3260[12]/i
+
+/**
+ * What a failed call means to the learner (D83): a server that is not connected and a call
+ * the server does not take are a rule that no longer matches; everything else (the board's
+ * own refusal, a missing issue, a timeout, an answer too large) is not a rule's fault.
+ */
+const faultOf = (error: unknown): Fault => {
+  if (error instanceof JiraUnreachable) return 'away'
+  return error instanceof JiraRefused && SHAPE_FAULT.test(error.said) ? 'shape' : 'other'
+}
+
+/** Why godmode could not meet a need, without the learner's own "godmode could not ..." opening. */
+const whyOf = (error: unknown) => plainError(error instanceof LearnedError ? error.message.replace(/^godmode could not [^:]+: /, '') : error)
+
 /** Whether Jira's error says an issue does not exist (deleted, or hidden from this person). */
 const saysMissing = (said: string) => /does not exist|doesn't exist|no longer exists|not found/i.test(said)
 
@@ -348,14 +402,13 @@ const statusIn = (value: unknown): BoardStatus | undefined => {
   return { name: value.name, ...(category === undefined ? {} : { category }) }
 }
 
-/** An issue from `getJiraIssue` or a search row; undefined when it has no key. One with no readable status has the status "unknown". */
-export const issueIn = (value: unknown): JiraIssue | undefined => {
-  const issue = isRecord(value) && isRecord(value.issue) ? value.issue : value
-  if (!isRecord(issue) || typeof issue.key !== 'string') return undefined
-  const fields = isRecord(issue.fields) ? issue.fields : issue
-  const status = statusIn(fields.status) ?? UNKNOWN_STATUS
-  const created = typeof fields.created === 'string' ? fields.created.slice(0, 10) : undefined
-  return { key: issue.key.toUpperCase(), summary: typeof fields.summary === 'string' ? fields.summary : '', status, ...(created === undefined ? {} : { created }) }
+/** An issue as a learned rule read it; undefined when it has no key. One with no readable status has the status "unknown". */
+export const issueOf = (found: Found): JiraIssue | undefined => {
+  if (typeof found.key !== 'string') return undefined
+  const category = typeof found.statusCategory === 'string' ? { category: found.statusCategory } : {}
+  const status: BoardStatus = typeof found.status === 'string' ? { name: found.status.trim(), ...category } : UNKNOWN_STATUS
+  const created = typeof found.created === 'string' ? found.created.slice(0, 10) : undefined
+  return { key: found.key.toUpperCase(), summary: typeof found.title === 'string' ? found.title : '', status, ...(created === undefined ? {} : { created }) }
 }
 
 /** The rows of a list answer: the array itself, or the first array under a usual field. */
@@ -370,10 +423,9 @@ const rowsIn = (value: unknown, fields: readonly string[]): unknown[] => {
   return []
 }
 
-const issuesIn = (value: unknown) => rowsIn(value, ['issues', 'values', 'results']).flatMap(row => issueIn(row) ?? [])
-
 /** The new issue's key in `createJiraIssue`'s answer. */
-const createdKeyIn = (value: unknown) => {
+const createdKeyIn = (raw: unknown) => {
+  const value = unwrapped(raw)
   const candidates = isRecord(value) ? [value.key, value.issueKey, isRecord(value.issue) ? value.issue.key : undefined] : [value]
   for (const candidate of candidates) {
     const key = typeof candidate === 'string' ? (issueKeyOf(candidate) ?? /\b([A-Z][A-Z0-9_]*-\d+)\b/.exec(candidate)?.[1]) : undefined
@@ -391,12 +443,11 @@ const unwrapped = (value: unknown): unknown => {
 
 type Transition = { id: string; name: string; to: string }
 
-const transitionsIn = (value: unknown): Transition[] =>
-  rowsIn(Array.isArray(value) || (isRecord(value) && ('transitions' in value || 'values' in value)) ? value : unwrapped(value), ['transitions', 'values']).flatMap(row => {
-    if (!isRecord(row) || (typeof row.id !== 'string' && typeof row.id !== 'number')) return []
-    const to = isRecord(row.to) && typeof row.to.name === 'string' ? row.to.name : typeof row.name === 'string' ? row.name : ''
-    return [{ id: String(row.id), name: typeof row.name === 'string' ? row.name : to, to }]
-  })
+/** A move as a learned rule read it: one with no destination named leads where its own name says. */
+const transitionOf = (found: Found): Transition => {
+  const to = typeof found.to === 'string' ? found.to : typeof found.name === 'string' ? found.name : ''
+  return { id: String(found.id), name: typeof found.name === 'string' ? found.name : to, to }
+}
 
 /** An operation name in `discover`'s answer that reads an issue's transitions. */
 const transitionsOperationIn = (value: unknown) =>
@@ -417,22 +468,19 @@ const landedStatusIn = (value: unknown, known: readonly string[]): string | unde
     const found = typeof raw === 'string' ? (known.some(name => sameName(name, raw)) ? raw.trim() : undefined) : statusIn(raw)?.name
     if (found !== undefined) return found
   }
-  const issue = issueIn(answer)
-  return issue === undefined || issue.status.isUnread === true ? undefined : issue.status.name
+  return statusIn(isRecord(answer.fields) ? answer.fields.status : undefined)?.name
 }
 
 type Site = { id: string; name: string; url?: string }
 
 /**
- * The sites in `getAccessibleAtlassianResources`'s answer. One server answers a bare list of
- * `{ id, name, url }`, one row per product, so a site can come twice; the "Atlassian MCP"
- * server wraps `{ cloudId, url }` rows, with no name, in `{ data: { resources } }`.
+ * The sites a learned rule read, each once: one server lists a site once per product, and
+ * another gives its address and no name, so the name is the address's first part.
  */
-export const sitesIn = (value: unknown): Site[] => {
+export const sitesOf = (rows: readonly Found[]): Site[] => {
   const seen = new Set<string>()
-  return rowsIn(unwrapped(value), ['resources', 'sites', 'values']).flatMap(row => {
-    if (!isRecord(row)) return []
-    const id = typeof row.id === 'string' ? row.id : typeof row.cloudId === 'string' ? row.cloudId : undefined
+  return rows.flatMap(row => {
+    const id = typeof row.id === 'string' ? row.id : undefined
     if (id === undefined || seen.has(id)) return []
     seen.add(id)
     const url = typeof row.url === 'string' ? row.url : undefined
@@ -449,10 +497,7 @@ const isListedSite = (sites: readonly Site[], answer: string) => {
 
 type JiraProject = { key: string; name: string }
 
-const projectsIn = (value: unknown): JiraProject[] =>
-  rowsIn(value, ['values', 'projects', 'results']).flatMap(row =>
-    isRecord(row) && typeof row.key === 'string' ? [{ key: row.key, name: typeof row.name === 'string' ? row.name : row.key }] : [],
-  )
+const projectOfRow = (row: Found): JiraProject[] => (typeof row.key === 'string' ? [{ key: row.key, name: typeof row.name === 'string' ? row.name : row.key }] : [])
 
 // ---------------------------------------------------------------------------
 // Side files: what godmode keeps that Jira has no field for
@@ -470,6 +515,11 @@ export type JiraSide = {
   qaResult?: QaResult
   fixFor?: string
   created?: string
+  /**
+   * godmode did not file the issue: it took on an existing one (a move or a dispatch). Such
+   * a ticket is in the loop, yet still not the person's own for the risky actions (D82).
+   */
+  adopted?: boolean
 }
 
 export const JIRA_SIDE_FOLDER = 'jira'
@@ -499,6 +549,7 @@ const sideIn = (value: unknown): JiraSide | undefined => {
     ...(qa === undefined ? {} : { qaResult: qa }),
     ...optional('fixFor'),
     ...optional('created'),
+    ...(value.adopted === true ? { adopted: true } : {}),
   }
 }
 
@@ -600,91 +651,80 @@ async function noteAnswersOf($: EngineInterface): Promise<Record<string, Answer>
   return { ...found.shared.answers, ...(found.personal?.answers ?? {}) }
 }
 
-/** What every Jira call needs: the server, the board, and where the side files are. */
-type Jira = { server: JiraServer; settings: JiraSettings; sideDir: string }
+/** What every Jira call needs: the server, the board, where the side files are, and the learned rules. */
+type Jira = { server: JiraServer; settings: JiraSettings; sideDir: string; learn: LearnContext }
+
+/**
+ * The learner's context for one server (D83): the rules folder, the servers a rule may be
+ * learned on (the picked one first, then the other Atlassian servers the session lists),
+ * and the inputs every call has.
+ */
+async function learnOn($: EngineInterface, server: JiraServer, base: Inputs, project?: Project): Promise<LearnContext> {
+  const dir = await learnedDirOf($, project)
+  const servers = async (): Promise<Server[]> => {
+    const others = (await listedJiraServers($)).filter(other => serverSpelling(other.name) !== serverSpelling(server.name))
+    return [server, ...others]
+  }
+  const call = (name: string, tool: string, args: Record<string, unknown>, timeoutMs?: number) => callJira($, name, tool, args, timeoutMs)
+  return { dir, servers, preferred: server.name, base, call, faultOf, cache: newCache() }
+}
 
 async function openJira($: EngineInterface, answers: Readonly<Record<string, Answer>>, project?: Project, timeoutMs?: number): Promise<Jira> {
   const settings = jiraSettingsOf(answers)
   if (typeof settings === 'string') throw new JiraError(settings)
   const server = await findServer($, answers.jiraServer, timeoutMs)
   if (typeof server === 'string') throw new JiraError(server)
-  return { server, settings, sideDir: await jiraSideDirOf($, project) }
+  return { server, settings, sideDir: await jiraSideDirOf($, project), learn: await learnOn($, server, { site: settings.cloudId }, project) }
 }
 
-/**
- * The create call's arguments for the ticket-filing fields (D74), in each server's shape. The
- * server with a transitions list takes `issueTypeName`, `parent` and everything else in
- * `additional_fields`, and has no sprint parameter: a sprint goes in `fields` by the sprint
- * field's id. The other takes `issueType`, `labels`, `priority`, `parent` and `assignToSprint`.
- */
-export const createArgsOf = (isListing: boolean, issueType: string, jira: JiraFields): Record<string, unknown> => {
-  const components = jira.components === undefined ? {} : { components: jira.components.map(name => ({ name })) }
-  const parent = jira.parent === undefined ? {} : { parent: jira.parent }
-  if (isListing) {
-    if (jira.sprint !== undefined) {
-      throw new JiraError('This Atlassian server has no sprint parameter: pass the sprint in `jira.fields` under the sprint field\'s id, as the ticket-filing rules name it. Nothing was filed.')
-    }
-    const additional = {
-      ...(jira.labels === undefined ? {} : { labels: jira.labels }),
-      ...components,
-      ...(jira.priority === undefined ? {} : { priority: { name: jira.priority } }),
-      ...(jira.fields ?? {}),
-    }
-    return { issueTypeName: issueType, ...parent, ...(Object.keys(additional).length === 0 ? {} : { additional_fields: additional }) }
-  }
-  const additional = { ...components, ...(jira.fields ?? {}) }
-  return {
-    issueType,
-    ...parent,
-    ...(jira.labels === undefined ? {} : { labels: jira.labels }),
-    ...(jira.priority === undefined ? {} : { priority: jira.priority }),
-    ...(jira.sprint === undefined ? {} : { assignToSprint: jira.sprint }),
-    ...(Object.keys(additional).length === 0 ? {} : { additional_fields: additional }),
-  }
+/** The same board, its server's tools now known: the learner tries only the hints that server can take. */
+const knowing = (jira: Jira, tools: ReadonlySet<string>): Jira => {
+  const server = { name: jira.server.name, tools }
+  return { ...jira, server, learn: { ...jira.learn, servers: async () => [server, ...(await jira.learn.servers()).slice(1)] } }
+}
+
+/** Meets one of the tracker's needs by its learned rule (D83). */
+async function meetOn($: EngineInterface, jira: Pick<Jira, 'learn'>, need: Need, inputs: Inputs = {}, options: MeetOptions = {}) {
+  return meet($, jira.learn, need, inputs, options)
 }
 
 /** A field of an issue type, from its create metadata. */
 export type FieldMeta = { id: string; name: string; isRequired: boolean; hasDefault: boolean; defaultValue?: unknown }
 
-/** The fields in `getJiraIssueTypeMetaWithFields`'s answer. */
-export const fieldMetaIn = (value: unknown): FieldMeta[] =>
-  rowsIn(unwrapped(value), ['fields', 'values', 'results']).flatMap(row => {
-    if (!isRecord(row)) return []
-    const id = typeof row.fieldId === 'string' ? row.fieldId : typeof row.key === 'string' ? row.key : undefined
-    if (id === undefined) return []
-    const meta: FieldMeta = { id, name: typeof row.name === 'string' ? row.name : id, isRequired: row.required === true, hasDefault: row.hasDefaultValue === true }
-    // A default value is how Jira holds a description template set for an issue type.
-    return [row.defaultValue === undefined || row.defaultValue === null ? meta : { ...meta, defaultValue: row.defaultValue }]
-  })
+const fieldMetaOf = (found: Found): FieldMeta => {
+  const id = String(found.id)
+  const meta: FieldMeta = { id, name: typeof found.name === 'string' ? found.name : id, isRequired: found.isRequired === true, hasDefault: found.hasDefault === true }
+  // A default value is how Jira holds a description template set for an issue type.
+  return found.defaultValue === undefined ? meta : { ...meta, defaultValue: found.defaultValue }
+}
 
 /** The fields godmode always sets itself, or Jira fills in. */
 const SET_BY_GODMODE: readonly string[] = ['summary', 'description', 'issuetype', 'project', 'reporter']
 
+/** The project's issue types, by name and id; none where no connected tool lists them. */
+async function issueTypes($: EngineInterface, jira: Jira): Promise<{ name: string; id?: string }[]> {
+  const met = await meetOn($, jira, ISSUE_TYPES_LIST, { project: jira.settings.project }).catch(() => undefined)
+  return (met?.rows ?? []).map(row => ({ name: String(row.found.name), ...(typeof row.found.id === 'string' ? { id: row.found.id } : {}) }))
+}
+
 /**
- * An issue type's fields, from the server with the metadata tools; none where the server has
- * none or the type is not found. `requiredOnly` asks for the required ones alone.
+ * An issue type's fields; none where no connected tool lists them or the type is not found.
+ * `requiredOnly` asks for the required ones alone.
  */
-export async function issueTypeFields($: EngineInterface, server: string, settings: JiraSettings, tools: ReadonlySet<string>, issueType: string, requiredOnly: boolean): Promise<FieldMeta[]> {
-  if (!tools.has(META_TOOLS.types) || !tools.has(META_TOOLS.fields)) return []
-  const types = await callJira($, server, META_TOOLS.types, { cloudId: settings.cloudId, projectIdOrKey: settings.project }).catch(() => undefined)
-  const type = rowsIn(unwrapped(types), ['issueTypes', 'values', 'results']).find(row => isRecord(row) && typeof row.name === 'string' && sameName(row.name, issueType))
-  if (!isRecord(type) || (typeof type.id !== 'string' && typeof type.id !== 'number')) return []
-  const meta = await callJira($, server, META_TOOLS.fields, {
-    cloudId: settings.cloudId,
-    projectIdOrKey: settings.project,
-    issueTypeId: String(type.id),
-    requiredFieldsOnly: requiredOnly,
-  }).catch(() => undefined)
-  return fieldMetaIn(meta)
+export async function issueTypeFields($: EngineInterface, jira: Jira, issueType: string, requiredOnly: boolean, types?: readonly { name: string; id?: string }[]): Promise<FieldMeta[]> {
+  const type = (types ?? (await issueTypes($, jira))).find(candidate => sameName(candidate.name, issueType))
+  if (type?.id === undefined) return []
+  const met = await meetOn($, jira, TYPE_FIELDS_LIST, { project: jira.settings.project, typeId: type.id, requiredOnly }).catch(() => undefined)
+  return (met?.rows ?? []).map(row => fieldMetaOf(row.found))
 }
 
 /**
  * The fields an issue type requires that the ticket does not set (D74): each named as
- * "Name (id)". A field with a default, or one godmode always sets, is not missing. A server
- * with no metadata tools reports none: its create call names a missing field itself.
+ * "Name (id)". A field with a default, or one godmode always sets, is not missing. Where no
+ * connected tool lists the fields, none is reported: the create call names a missing field itself.
  */
-async function missingRequired($: EngineInterface, server: string, settings: JiraSettings, tools: ReadonlySet<string>, issueType: string, jira: JiraFields): Promise<string[]> {
-  const required = (await issueTypeFields($, server, settings, tools, issueType, true)).filter(field => field.isRequired && !field.hasDefault)
+async function missingRequired($: EngineInterface, board: Jira, issueType: string, jira: JiraFields): Promise<string[]> {
+  const required = (await issueTypeFields($, board, issueType, true)).filter(field => field.isRequired && !field.hasDefault)
   const given = new Set(
     [
       ...Object.keys(jira.fields ?? {}),
@@ -728,7 +768,6 @@ const rowParts = (row: unknown) => {
  * so a bug's fields come from a bug. Labels Jira keeps for its own bookkeeping are left out.
  */
 async function customFieldIds($: EngineInterface, jira: Jira, rows: readonly unknown[]): Promise<string[]> {
-  const { settings, server } = jira
   const byType = new Map<string, string>()
   for (const row of rows) {
     const { key, fields } = rowParts(row)
@@ -737,9 +776,9 @@ async function customFieldIds($: EngineInterface, jira: Jira, rows: readonly unk
   }
   const ids = new Map<string, string>()
   for (const key of [...byType.values()].slice(0, 8)) {
-    const probe = await callJira($, server.name, JIRA_TOOLS.search, { cloudId: settings.cloudId, jql: `key = ${key}`, maxResults: 1, view: 'evidence' }).catch(() => undefined)
-    for (const row of rowsIn(unwrapped(probe), ['issues', 'values', 'results'])) {
-      const custom = rowParts(row).fields?.customFields
+    const probe = await meetOn($, jira, TICKET_SEARCH, { query: `key = ${key}`, limit: 1, view: 'evidence' }).catch(() => undefined)
+    for (const row of probe?.rows ?? []) {
+      const custom = rowParts(row.raw).fields?.customFields
       for (const [label, entry] of Object.entries(isRecord(custom) ? custom : {})) {
         if (isRecord(entry) && typeof entry.id === 'string' && !UNREAD_CUSTOM.test(label)) ids.set(entry.id, label)
       }
@@ -754,16 +793,15 @@ async function customFieldIds($: EngineInterface, jira: Jira, rows: readonly unk
  * rows without them.
  */
 async function withCustomFields($: EngineInterface, jira: Jira, rows: readonly unknown[], ids: readonly string[]): Promise<unknown[]> {
-  const { settings, server } = jira
   const keys = [...new Set(rows.flatMap(row => rowParts(row).key ?? []))]
   const custom = new Map<string, unknown>()
   let size = SCAN_PAGE
   for (let at = 0; at < keys.length; ) {
     const batch = keys.slice(at, at + size)
     try {
-      const found = await callJira($, server.name, JIRA_TOOLS.search, { cloudId: settings.cloudId, jql: `key in (${batch.join(', ')})`, fields: ['issuetype', ...ids], maxResults: batch.length })
-      for (const row of rowsIn(unwrapped(found), ['issues', 'values', 'results'])) {
-        const { key, fields } = rowParts(row)
+      const found = await meetOn($, jira, TICKET_SEARCH, { query: `key in (${batch.join(', ')})`, fields: ['issuetype', ...ids], limit: batch.length })
+      for (const row of found.rows) {
+        const { key, fields } = rowParts(row.raw)
         if (key !== undefined && fields !== undefined) custom.set(key, fields.customFields ?? Object.fromEntries(ids.map(id => [id, fields[id]])))
       }
       at += batch.length
@@ -798,17 +836,17 @@ export const scanFieldsOf = (typeFields: Readonly<Record<string, FieldMeta[]>>) 
 
 /** One slim search, newest first, in pages of 10 that halve when the session finds them too large; a string says why it failed. */
 async function scanSearch($: EngineInterface, jira: Jira, filter: string, count: number, shape: Record<string, unknown>, isListing: boolean): Promise<unknown[] | string> {
-  const { settings, server } = jira
+  const { settings } = jira
   const issues: unknown[] = []
   let size = SCAN_PAGE
   let isCompact = false
   while (issues.length < count) {
     const seen = issues.flatMap(issue => (isRecord(issue) && typeof issue.key === 'string' ? [issue.key] : []))
     const jql = `project = ${jqlText(settings.project)}${filter}${seen.length === 0 ? '' : ` AND key not in (${seen.join(', ')})`} ORDER BY created DESC`
-    const args = { cloudId: settings.cloudId, jql, maxResults: Math.min(size, count - issues.length), ...shape, ...(isCompact ? { view: 'compact' } : {}) }
+    const args = { query: jql, limit: Math.min(size, count - issues.length), ...shape, ...(isCompact ? { view: 'compact' } : {}) }
     let page: unknown[]
     try {
-      page = rowsIn(unwrapped(await callJira($, server.name, JIRA_TOOLS.search, args)), ['issues', 'values', 'results'])
+      page = (await meetOn($, jira, TICKET_SEARCH, args)).rows.map(row => row.raw)
     } catch (error) {
       if (!(error instanceof JiraTooLarge)) return `godmode could not read the board: ${plainError(error)}`
       if (size > 1) size = Math.floor(size / 2)
@@ -817,7 +855,7 @@ async function scanSearch($: EngineInterface, jira: Jira, filter: string, count:
       continue
     }
     issues.push(...page)
-    if (page.length < args.maxResults) break
+    if (page.length < args.limit) break
   }
   return issues
 }
@@ -835,15 +873,13 @@ export async function jiraBoardData($: EngineInterface, answers: Readonly<Record
   } catch (error) {
     return plainError(error)
   }
-  const { settings, server } = jira
-  const tools = server.tools.size > 0 ? server.tools : await probeTools($, server.name, settings.cloudId)
+  const tools = jira.server.tools.size > 0 ? jira.server.tools : await probeTools($, jira.server.name, jira.settings.cloudId)
+  jira = knowing(jira, tools)
+  const { settings } = jira
   const typeFields: Record<string, FieldMeta[]> = {}
-  let types: string[] = []
-  if (tools.has(META_TOOLS.types)) {
-    const listed = await callJira($, server.name, META_TOOLS.types, { cloudId: settings.cloudId, projectIdOrKey: settings.project }).catch(() => undefined)
-    types = rowsIn(unwrapped(listed), ['issueTypes', 'values', 'results']).flatMap(row => (isRecord(row) && typeof row.name === 'string' ? [row.name] : []))
-    for (const name of types.slice(0, 8)) typeFields[name] = await issueTypeFields($, server.name, settings, tools, name, false)
-  }
+  const listed = await issueTypes($, jira)
+  const types = listed.map(type => type.name)
+  for (const name of types.slice(0, 8)) typeFields[name] = await issueTypeFields($, jira, name, false, listed)
   const isListing = tools.has(JIRA_TOOLS.transitions)
   const shape = { fields: isListing ? scanFieldsOf(typeFields) : [...SCAN_FIELDS] }
   const team = await scanSearch($, jira, '', SCAN_TEAM, shape, isListing)
@@ -858,24 +894,6 @@ export async function jiraBoardData($: EngineInterface, answers: Readonly<Record
 /** Whether a ticket is the person's own (D74): godmode filed it, or their account created it; else why it counts as someone else's. */
 export type TicketOwnership = { isOwn: true } | { isOwn: false; why: string }
 
-/** The account id in `atlassianUserInfo`'s answer, in the shapes the servers give. */
-export const accountIdIn = (value: unknown): string | undefined => {
-  const answer = unwrapped(value)
-  if (!isRecord(answer)) return undefined
-  const found = [answer.accountId, answer.account_id, isRecord(answer.user) ? answer.user.accountId : undefined].find(id => typeof id === 'string' && id !== '')
-  return typeof found === 'string' ? found : undefined
-}
-
-/** Who created an issue, from `getJiraIssue`: its creator, else its reporter. */
-export const creatorIdIn = (value: unknown): string | undefined => {
-  const answer = unwrapped(value)
-  const issue = isRecord(answer) && isRecord(answer.issue) ? answer.issue : answer
-  const fields = isRecord(issue) && isRecord(issue.fields) ? issue.fields : issue
-  if (!isRecord(fields)) return undefined
-  for (const person of [fields.creator, fields.reporter]) if (isRecord(person) && typeof person.accountId === 'string') return person.accountId
-  return undefined
-}
-
 /** Each issue's creator, kept in the person's store once read: it never changes. A failed read is never kept. */
 const creatorKey = (cloudId: string, key: string) => `jiraCreator:${cloudId}:${key}`
 
@@ -887,9 +905,8 @@ async function readTwice<T>(read: () => Promise<T | undefined>): Promise<T | und
 /**
  * Whether a Jira ticket is the person's own (D74, D78): godmode filed it (it has a side file),
  * or the person's own Atlassian account created it (the creator, else the reporter; the
- * assignee is not enough). The account is read live each time (`atlassianUserInfo`), and the
- * issue's creator once; each read is tried again once when it fails, and a failure is never
- * kept. What still cannot be read counts as someone else's, with the reason, so the person is asked.
+ * assignee is not enough). The account is read live each time, and the issue's creator once;
+ * a failed read is tried again once, and a failure is never kept. What still cannot be read counts as someone else's, with the reason, so the person is asked.
  */
 export async function jiraOwnership($: EngineInterface, project: Project, rawKey: string): Promise<TicketOwnership> {
   const key = rawKey.trim().toUpperCase()
@@ -899,14 +916,18 @@ export async function jiraOwnership($: EngineInterface, project: Project, rawKey
   } catch (error) {
     return { isOwn: false, why: `godmode could not reach Jira to tell who created ${key} (${messageOf(error)})` }
   }
-  if (await $.fs.exists(`${jira.sideDir}/${key}.json`).catch(() => false)) return { isOwn: true }
+  // A side file means godmode filed it, unless godmode only adopted an issue someone else filed (D82).
+  const side = await readSide($, jira.sideDir, key)
+  if (side !== undefined && side.adopted !== true) return { isOwn: true }
   const { cloudId } = jira.settings
-  const account = await readTwice(async () => accountIdIn(await callJira($, jira.server.name, 'atlassianUserInfo', {})))
+  const account = await readTwice(async () => String((await meetOn($, jira, ACCOUNT_READ)).found.id))
   if (account === undefined) return { isOwn: false, why: 'godmode could not read your Atlassian account, so it cannot tell whether you created it' }
   const keptCreator: unknown = await $.store.get(creatorKey(cloudId, key)).catch(() => undefined)
   let creator = typeof keptCreator === 'string' ? keptCreator : undefined
   if (creator === undefined) {
-    creator = await readTwice(async () => creatorIdIn(await callJira($, jira.server.name, JIRA_TOOLS.read, { cloudId, issueIdOrKey: key, fields: ['creator', 'reporter'] })))
+    // Who filed it: its creator, else its reporter; an answer with neither is learned again once (D83).
+    const who = await meetOn($, jira, TICKET_READ, { key }, { want: ['creator|reporter'] }).then(met => met.found, () => undefined)
+    creator = typeof who?.creator === 'string' ? who.creator : typeof who?.reporter === 'string' ? who.reporter : undefined
     if (creator === undefined) return { isOwn: false, why: `godmode could not read who created ${key}` }
     await $.store.set(creatorKey(cloudId, key), creator).catch(() => undefined)
   }
@@ -920,9 +941,10 @@ type SearchKeys = { jqlOf: (keys: readonly string[]) => string; fields: string[]
 
 /** One JQL search over `keys`. */
 async function searchOnce($: EngineInterface, jira: Jira, keys: readonly string[], options: SearchKeys): Promise<JiraIssue[]> {
-  const args = { cloudId: jira.settings.cloudId, jql: options.jqlOf(keys), fields: options.fields, maxResults: 100 }
+  const timed = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }
   try {
-    return issuesIn(await callJira($, jira.server.name, JIRA_TOOLS.search, args, options.timeoutMs))
+    const met = await meetOn($, jira, TICKET_SEARCH, { query: options.jqlOf(keys), fields: options.fields, limit: 100 }, timed)
+    return met.rows.flatMap(row => issueOf(row.found) ?? [])
   } catch (error) {
     // Too large: the keys are searched in two halves, so no issue is left out.
     if (!(error instanceof JiraTooLarge) || keys.length < 2) throw error
@@ -1043,36 +1065,50 @@ export function jiraBackend($: EngineInterface, answers?: Readonly<Record<string
     })()
     return probed
   }
-  const call = async (tool: string, args: Record<string, unknown>) => {
-    const { server, settings } = await jira()
-    return callJira($, server.name, tool, { cloudId: settings.cloudId, ...args })
+  let learning: Promise<Jira> | undefined
+  /** The board with its server's tools known, for a rule that must be learned. */
+  const board = () => {
+    learning ??= (async () => knowing(await jira(), await toolsOf()))()
+    return learning
   }
   const sideFor = async (key: string) => readSide($, (await jira()).sideDir, key)
-  const writeSide = async (header: TicketHeader) => $.fs.write(`${(await jira()).sideDir}/${header.id}.json`, `${JSON.stringify(sideOf(header), null, 2)}\n`)
+  const writeSide = async (header: TicketHeader, isAdopted = false) =>
+    $.fs.write(`${(await jira()).sideDir}/${header.id}.json`, `${JSON.stringify({ ...sideOf(header), ...(isAdopted ? { adopted: true } : {}) }, null, 2)}\n`)
 
   const keyFor = (raw: string) => {
     const key = issueKeyOf(raw)
     if (key === undefined) throw new JiraError(`\`${raw}\` is not a Jira issue key; keys look like APP-12.`)
     return key
   }
+  /**
+   * One issue, read live. Only Jira's own "does not exist" is a `JiraNotFound`; any other
+   * failure says godmode could not read it, never that there is no such ticket.
+   */
   const readIssue = async (key: string) => {
-    const issue = issueIn(await call(JIRA_TOOLS.read, { issueIdOrKey: key }))
-    if (issue === undefined) throw new JiraError(`Jira answered no issue ${key} with a status.`)
+    let found: Found
+    try {
+      found = (await meetOn($, await board(), TICKET_READ, { key })).found
+    } catch (error) {
+      if (error instanceof JiraRefused && saysMissing(error.said)) throw new JiraNotFound(`Jira has no issue ${key}, or this account cannot see it.`)
+      throw new JiraError(`godmode could not read ${key} just now: ${whyOf(error)}`)
+    }
+    const issue = issueOf(found)
+    if (issue === undefined) throw new JiraError(`godmode could not read ${key} just now: Jira's answer held no issue godmode could read.`)
     return issue
   }
 
   /** The transitions an issue can take now, from whichever read the server offers. */
   const transitionsOf = async (key: string): Promise<Transition[]> => {
-    if ((await toolsOf()).has(JIRA_TOOLS.transitions)) return transitionsIn(await call(JIRA_TOOLS.transitions, { issueIdOrKey: key }))
-    const { server } = await jira()
-    const viaRunner = (name: string) => call(RUNNER.read, { name, inputs: { issueIdOrKey: key } })
-    const answer = await viaRunner(RUNNER.transitions).catch(async (error: unknown) => {
+    const at = await board()
+    const read = (seeds: readonly Seed[] = []) => meetOn($, at, TICKET_TRANSITIONS, { key }, { seeds })
+    const met = await read().catch(async (error: unknown) => {
+      if (!at.server.tools.has(RUNNER.discover)) throw error
       // The operation's name is the server's to give: ask its discover tool, which takes no site.
-      const found = transitionsOperationIn(await callJira($, server.name, RUNNER.discover, { query: 'list the transitions available for a jira issue' }).catch(() => undefined))
-      if (found === undefined || found === RUNNER.transitions) throw error
-      return viaRunner(found)
+      const found = transitionsOperationIn(await callJira($, at.server.name, RUNNER.discover, { query: 'list the transitions available for a jira issue' }).catch(() => undefined))
+      if (found === undefined || found === RUNNER_TRANSITIONS) throw error
+      return read([runnerTransitionsSeed(found)])
     })
-    return transitionsIn(answer)
+    return met.rows.map(row => transitionOf(row.found))
   }
 
   /** Moves an issue on the board to the status godmode's `status` maps to; resolves the status it landed in. */
@@ -1092,9 +1128,7 @@ export function jiraBackend($: EngineInterface, answers?: Readonly<Record<string
         `${issue.key} cannot move from "${issue.status.name}" to "${target}" on the board: its workflow leads to ${reachable} from there. Move it by hand, or change the mapping with \`/godmode setup\`. Nothing changed.`,
       )
     }
-    // One server takes `transition: { id }`, the other `transitionId`.
-    const isListing = (await toolsOf()).has(JIRA_TOOLS.transitions)
-    const answer = await call(JIRA_TOOLS.transition, { issueIdOrKey: issue.key, ...(isListing ? { transition: { id: way.id } } : { transitionId: way.id }) })
+    const answer = (await meetOn($, await board(), TICKET_MOVE, { key: issue.key, transitionId: way.id })).raw
     // Automation can move it on at once: the status it landed in is Jira's to say, not the target.
     const known = [target, issue.status.name, ...transitions.map(candidate => candidate.to)]
     return landedStatusIn(answer, known) ?? (await readIssue(issue.key)).status.name
@@ -1132,21 +1166,35 @@ export function jiraBackend($: EngineInterface, answers?: Readonly<Record<string
       const { settings } = await jira()
       const blockedBy = keysIn(draft.blockedBy ?? [], 'blockedBy')
       const [fixFor] = draft.fixFor === undefined ? [] : keysIn([draft.fixFor], 'fixFor')
-      const tools = await toolsOf()
-      const issueType = draft.jira?.issueType ?? settings.issueType
-      const missing = await missingRequired($, (await jira()).server.name, settings, tools, issueType, draft.jira ?? {})
+      const at = await board()
+      const fields = draft.jira ?? {}
+      const issueType = fields.issueType ?? settings.issueType
+      const missing = await missingRequired($, at, issueType, fields)
       if (missing.length > 0) {
         throw new JiraError(
           `A ${issueType} in ${settings.project} requires ${missing.join(', ')}, which this ticket does not set. If the ticket-filing rules do not say what goes there, ask the person rather than guess, then file it again with each in \`jira.fields\` (by its id or name). Nothing was filed.`,
         )
       }
-      const answer = await call(JIRA_TOOLS.create, {
-        projectKey: settings.project,
-        summary: oneLine(draft.title),
+      const filed = await meetOn($, at, TICKET_CREATE, {
+        project: settings.project,
+        title: oneLine(draft.title),
         description: descriptionOf(draft),
-        ...createArgsOf(tools.has(JIRA_TOOLS.transitions), issueType, draft.jira ?? {}),
+        issueType,
+        parent: fields.parent,
+        labels: fields.labels,
+        components: fields.components?.map(name => ({ name })),
+        priority: fields.priority,
+        sprint: fields.sprint,
+        fields: fields.fields,
+      }).catch((error: unknown) => {
+        if (!(error instanceof UnplacedInput)) throw error
+        throw new JiraError(
+          error.input === 'sprint'
+            ? 'This Atlassian server has no sprint parameter: pass the sprint in `jira.fields` under the sprint field\'s id, as the ticket-filing rules name it. Nothing was filed.'
+            : `${error.message} Nothing was filed.`,
+        )
       })
-      const key = createdKeyIn(answer)
+      const key = (typeof filed.found.key === 'string' ? issueKeyOf(filed.found.key) : undefined) ?? createdKeyIn(filed.raw)
       if (key === undefined) throw new JiraError(`Jira filed the issue but answered no key godmode could read, so it keeps no record of it. Find it in ${settings.project} and move it with ticket_move.`)
       const header: TicketHeader = {
         id: key,
@@ -1166,13 +1214,26 @@ export function jiraBackend($: EngineInterface, answers?: Readonly<Record<string
       const key = keyFor(id)
       const issue = await readIssue(key)
       const { statuses } = (await jira()).settings
-      const current = headerOf(issue, await sideFor(key), statuses)
+      const side = await sideFor(key)
+      const current = headerOf(issue, side, statuses)
       const blockedBy = change.blockedBy === undefined ? current.blockedBy : keysIn(change.blockedBy, 'blockedBy', key)
       const isOnBoard = change.status === undefined || sameName(statuses[change.status], issue.status.name)
       const landed = isOnBoard ? issue.status.name : await transition(issue, change.status ?? current.status)
       const header: TicketHeader = { ...current, ...change, blockedBy, trackerStatus: landed }
-      await writeSide(header)
+      // An issue with no side file yet is one godmode did not file: it is adopted (D82).
+      await writeSide(header, side === undefined || side.adopted === true)
       return header
+    },
+
+    read: async id => {
+      const key = keyFor(id)
+      try {
+        const issue = await readIssue(key)
+        return headerOf(issue, await sideFor(key), (await jira()).settings.statuses)
+      } catch (error) {
+        if (error instanceof JiraNotFound) return undefined
+        throw error
+      }
     },
 
     list: async (filter: TicketFilter) => (await listNoted(filter)).headers,
@@ -1183,9 +1244,7 @@ export function jiraBackend($: EngineInterface, answers?: Readonly<Record<string
       const key = keyFor(id)
       const issue = await readIssue(key)
       const { settings } = await jira()
-      const tools = await toolsOf()
-      const tool = COMMENT_TOOLS.find(name => tools.has(name)) ?? COMMENT_TOOLS[0] ?? ''
-      await call(tool, { issueIdOrKey: key, commentBody: `**${oneLine(comment.author)}:** ${comment.text.trim()}` })
+      await meetOn($, await board(), TICKET_COMMENT, { key, body: `**${oneLine(comment.author)}:** ${comment.text.trim()}` })
       return headerOf(issue, await sideFor(key), settings.statuses)
     },
   }
@@ -1277,8 +1336,8 @@ export async function jiraWaiting(
 export async function jiraStatusOf($: EngineInterface, context: { project: Project; answers: Readonly<Record<string, Answer>> }, key: string) {
   try {
     const jira = await openJira($, context.answers, context.project, JIRA_CHECK_TIMEOUT_MS)
-    const answer = await callJira($, jira.server.name, JIRA_TOOLS.read, { cloudId: jira.settings.cloudId, issueIdOrKey: key }, JIRA_CHECK_TIMEOUT_MS)
-    const status = issueIn(answer)?.status
+    const met = await meetOn($, jira, TICKET_READ, { key }, { timeoutMs: JIRA_CHECK_TIMEOUT_MS })
+    const status = issueOf(met.found)?.status
     return status === undefined || status.isUnread === true ? undefined : status.name
   } catch {
     return undefined
@@ -1296,28 +1355,23 @@ export const commentTextOf = (body: unknown): string => {
   return typeof body.text === 'string' ? body.text : commentTextOf(body.content)
 }
 
-const commentIn = (row: unknown): JiraComment | undefined => {
-  if (!isRecord(row)) return undefined
+const commentOf = (row: Found | undefined): JiraComment | undefined => {
+  if (row === undefined) return undefined
   const text = oneLine(commentTextOf(row.body))
   if (text === '') return undefined
-  const author = isRecord(row.author) && typeof row.author.displayName === 'string' && row.author.displayName.trim() !== '' ? row.author.displayName : undefined
+  const author = typeof row.author === 'string' && row.author.trim() !== '' ? row.author : undefined
   return { text, ...(author === undefined ? {} : { author }) }
 }
 
 /**
- * The latest comment in a comment list's answer or in `getJiraIssue`'s `comment` field: the
- * one created last when every row has a date, else the first of a list asked newest first,
- * or the last of the issue's own list, which Jira gives oldest first.
+ * The latest of an issue's comments as a learned rule read them: the one created last when
+ * every row has a date, else the first of a list asked newest first, or the last of the
+ * issue's own list, which Jira gives oldest first.
  */
-export const latestCommentIn = (value: unknown, isNewestFirst: boolean): JiraComment | undefined => {
-  const answer = unwrapped(value)
-  const issue = isRecord(answer) && isRecord(answer.issue) ? answer.issue : answer
-  const fields = isRecord(issue) && isRecord(issue.fields) ? issue.fields : issue
-  const holder = isRecord(fields) && isRecord(fields.comment) ? fields.comment : answer
-  const rows = rowsIn(holder, ['comments', 'values', 'results']).filter(isRecord)
+export const latestCommentOf = (rows: readonly Found[], isNewestFirst: boolean): JiraComment | undefined => {
   const isDated = rows.length > 0 && rows.every(row => typeof row.created === 'string')
   const latest = isDated ? rows.reduce((last, row) => (String(row.created) > String(last.created) ? row : last)) : isNewestFirst ? rows[0] : rows.at(-1)
-  return commentIn(latest)
+  return commentOf(latest)
 }
 
 /**
@@ -1333,24 +1387,22 @@ export async function jiraLatestComment(
 ): Promise<JiraComment | 'none' | 'unreadable'> {
   try {
     const jira = await openJira($, context.answers, context.project, JIRA_CHECK_TIMEOUT_MS)
-    const { name, tools } = jira.server
-    const base = { cloudId: jira.settings.cloudId, issueIdOrKey: key, responseContentFormat: 'markdown' }
-    const viaList = async () => latestCommentIn(await callJira($, name, COMMENT_LIST_TOOL, { ...base, orderBy: '-created', maxResults: 1 }, JIRA_CHECK_TIMEOUT_MS), true)
-    const viaIssue = async () => latestCommentIn(await callJira($, name, JIRA_TOOLS.read, { ...base, fields: ['comment'] }, JIRA_CHECK_TIMEOUT_MS), false)
-    let found: JiraComment | undefined
-    if (tools.has(COMMENT_LIST_TOOL)) found = await viaList()
-    else if (tools.size > 0) found = await viaIssue()
-    else {
-      // A server found by name has unseen tools: both reads are tried side by side, within the same 3 seconds.
-      const [listed, read] = await Promise.allSettled([viaList(), viaIssue()])
-      if (listed.status === 'rejected' && read.status === 'rejected') return 'unreadable'
-      const valueOf = (result: PromiseSettledResult<JiraComment | undefined>) => (result.status === 'fulfilled' ? result.value : undefined)
-      found = valueOf(listed) ?? valueOf(read)
-    }
-    return found ?? 'none'
+    const met = await meetOn($, jira, TICKET_COMMENTS, { key }, { timeoutMs: JIRA_CHECK_TIMEOUT_MS })
+    return latestCommentOf(met.rows.map(row => row.found), met.rule?.tags?.includes(NEWEST_FIRST) === true) ?? 'none'
   } catch {
     return 'unreadable'
   }
+}
+
+/** The learned rules of a Jira project, each checked against the board as it is (`/godmode audit`, D83). */
+export async function jiraRuleChecks($: EngineInterface, answers: Readonly<Record<string, Answer>>, project?: Project): Promise<RuleCheck[] | string> {
+  let jira: Jira
+  try {
+    jira = await openJira($, answers, project)
+  } catch (error) {
+    return plainError(error)
+  }
+  return auditRules($, jira.learn, TRACKER_NEEDS)
 }
 
 // ---------------------------------------------------------------------------
@@ -1378,7 +1430,9 @@ export const serverQuestion = (servers: readonly JiraServer[]): Question => ({
   key: 'jiraServer',
   header: 'Jira server',
   question: 'Several Atlassian servers are connected to this session. Which one should godmode use for Jira?',
-  choices: servers.slice(0, 4).map(server => ({ label: server.name, value: server.name })),
+  choices: [...servers.filter(isCurrentServer), ...servers.filter(server => !isCurrentServer(server))]
+    .slice(0, 4)
+    .map(server => ({ label: isCurrentServer(server) ? `${server.name} (current connector)` : server.name, value: server.name })),
   half: 'personal',
   freeText: text => ({ jiraServer: text.trim() }),
 })
@@ -1386,25 +1440,43 @@ export const serverQuestion = (servers: readonly JiraServer[]): Question => ({
 /** A teammate's own question on a team's Jira: their server, when several are connected. */
 export async function personalJiraQuestions($: EngineInterface): Promise<Question[]> {
   const servers = await jiraServers($)
-  return servers.length > 1 ? [serverQuestion(servers)] : []
+  return servers.length > 1 && currentAmong(servers) === undefined ? [serverQuestion(servers)] : []
 }
 
 const siteQuestion = (sites: readonly Site[]): Question => ({
   key: 'jiraCloudId',
   header: 'Jira site',
-  question: `Which Atlassian site holds the board?${sites.length === 0 ? ' godmode could not list them: type its address (acme.atlassian.net) under Other.' : ' Pick one, or type its address under Other.'}`,
+  question: `Which Atlassian site holds the board?${sites.length === 0 ? ' godmode could not list them: paste any link to the board or to one of its tickets under Other.' : ' Pick one, or paste any link to the board under Other.'}`,
   choices: withLater(sites.map(site => ({ label: site.url === undefined ? site.name : `${site.name} (${site.url.replace(/^https?:\/\//, '')})`, value: site.id }))),
   half: 'shared',
   freeText: text => ({ jiraCloudId: text.trim() }),
 })
 
+/**
+ * The project a person's words name (D83): a link to its board or to one of its tickets, a
+ * ticket's key, its key, or its name as the board shows it, in a sentence or alone. With the
+ * projects the account sees, a name is enough; undefined when nothing in the text is one.
+ */
+export const projectKeyIn = (text: string, projects: readonly JiraProject[]): string | undefined => {
+  const isSeen = (key: string) => projects.length === 0 || projects.some(project => project.key.toUpperCase() === key)
+  const direct = jiraProjectKeyOf(text)
+  if (direct !== undefined && isSeen(direct)) return direct
+  const ticket = /\b([A-Za-z][A-Za-z0-9_]*)-\d+\b/.exec(text)?.[1]?.toUpperCase()
+  if (ticket !== undefined && projects.some(project => project.key.toUpperCase() === ticket)) return ticket
+  const said = text.trim().toLowerCase()
+  const named = projects.filter(project => project.name.toLowerCase() === said)
+  const within = named.length > 0 ? named : projects.filter(project => said.includes(project.name.toLowerCase()) || project.name.toLowerCase().includes(said) || said.split(/[^a-z0-9_]+/).includes(project.key.toLowerCase()))
+  const [only] = within
+  return within.length === 1 && only !== undefined ? only.key.toUpperCase() : direct
+}
+
 const projectQuestion = (projects: readonly JiraProject[]): Question => ({
   key: 'jiraProject',
   header: 'Jira project',
-  question: `Which Jira project should godmode file tickets in?${projects.length > 4 ? ` Its projects include ${projects.slice(4, 12).map(project => project.key).join(', ')}.` : ''} Pick one, or type its key under Other.`,
-  choices: withLater(projects.map(project => ({ label: `${project.key} (${project.name.replace(/,/g, ' ')})`, value: project.key }))),
+  question: `Which Jira project does this project's work go on?${projects.length > 4 ? ` Others you can see: ${projects.slice(4, 12).map(project => project.name).join(', ')}.` : ''} Pick one, or under Other paste any link to its board or to one of its tickets, or type its name.`,
+  choices: withLater(projects.map(project => ({ label: `${project.name.replace(/,/g, ' ')} (${project.key})`, value: project.key }))),
   half: 'shared',
-  freeText: text => ({ jiraProject: text.trim() }),
+  freeText: text => ({ jiraProject: projectKeyIn(text, projects) ?? text.trim() }),
 })
 
 /** What each godmode status means, for the mapping questions. */
@@ -1445,14 +1517,53 @@ const statusQuestion = (status: Exclude<TicketStatus, 'qa'>, board: readonly str
 }
 
 /** The statuses the project's issues are in now, from its latest 100. */
-async function boardStatuses($: EngineInterface, server: string, cloudId: string, project: string): Promise<BoardStatus[]> {
-  const answer = await callJira($, server, JIRA_TOOLS.search, { cloudId, jql: `project = ${jqlText(project)} ORDER BY updated DESC`, fields: ['status'], maxResults: 100 }).catch(() => undefined)
+async function boardStatuses($: EngineInterface, jira: Pick<Jira, 'learn'>, cloudId: string, project: string): Promise<BoardStatus[]> {
+  const met = await meetOn($, jira, TICKET_SEARCH, { site: cloudId, query: `project = ${jqlText(project)} ORDER BY updated DESC`, fields: ['status'], limit: 100 }).catch(() => undefined)
   const found = new Map<string, BoardStatus>()
-  for (const row of rowsIn(answer, ['issues', 'values'])) {
-    const status = statusIn(isRecord(row) && isRecord(row.fields) ? row.fields.status : undefined)
-    if (status !== undefined && !found.has(status.name.toLowerCase())) found.set(status.name.toLowerCase(), status)
+  for (const row of met?.rows ?? []) {
+    const status = issueOf(row.found)?.status
+    if (status !== undefined && status.isUnread !== true && !found.has(status.name.toLowerCase())) found.set(status.name.toLowerCase(), status)
   }
   return [...found.values()]
+}
+
+/** The sites the connector reaches; none when no connected tool lists them. */
+async function sitesOn($: EngineInterface, jira: Pick<Jira, 'learn'>): Promise<Site[]> {
+  const met = await meetOn($, jira, SITES_LIST).catch(() => undefined)
+  return sitesOf((met?.rows ?? []).map(row => row.found))
+}
+
+/** The projects the account sees on a site; none when no connected tool lists them. */
+async function projectsOn($: EngineInterface, jira: Pick<Jira, 'learn'>, cloudId: string): Promise<JiraProject[]> {
+  const met = await meetOn($, jira, PROJECTS_LIST, { site: cloudId }).catch(() => undefined)
+  return (met?.rows ?? []).flatMap(row => projectOfRow(row.found))
+}
+
+/** A ticket key the repo's own history names, with how often its project comes up. */
+type RepoKey = { project: string; sample: string; count: number }
+
+/**
+ * The ticket keys this repo already names (D83), most frequent project first: at the start
+ * of its branch names and in its last 300 commit subjects. Read-only; none without git. A
+ * word that only looks like a key ("step-2") is weeded out by whoever checks it on the board.
+ */
+async function repoTicketKeys($: EngineInterface): Promise<RepoKey[]> {
+  const root = await $.session.root()
+  const read = async (args: string[]) => {
+    const result = await $.process.run(['git', ...args], { cwd: root }).catch(() => undefined)
+    return result?.exitCode === 0 ? result.stdout : ''
+  }
+  const branches = await read(['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'])
+  const subjects = await read(['log', '-300', '--format=%s'])
+  const found = new Map<string, RepoKey>()
+  const note = (project: string, number: string) => {
+    const key = project.toUpperCase()
+    const entry = found.get(key) ?? { project: key, sample: `${key}-${number}`, count: 0 }
+    found.set(key, { ...entry, count: entry.count + 1 })
+  }
+  for (const match of branches.matchAll(/(?:^|\/)([A-Za-z][A-Za-z0-9]{1,9})-(\d+)(?=[-_/]|$)/gm)) note(match[1] ?? '', match[2] ?? '')
+  for (const match of subjects.matchAll(/\b([A-Z][A-Z0-9]{1,9})-(\d+)\b/g)) note(match[1] ?? '', match[2] ?? '')
+  return [...found.values()].sort((a, b) => b.count - a.count)
 }
 
 /** The answers that name a status on the board: godmode's four, the waiting status and the pass status. */
@@ -1477,7 +1588,8 @@ export async function jiraAnswerProblems($: EngineInterface, answers: Readonly<R
   if (cloudId === undefined) return problems
   const server = await findServer($, answers.jiraServer)
   if (typeof server === 'string') return problems
-  const sites = sitesIn(await callJira($, server.name, JIRA_TOOLS.sites, {}).catch(() => []))
+  const jira = { learn: await learnOn($, server, {}) }
+  const sites = await sitesOn($, jira)
   if (sites.length > 0 && !isListedSite(sites, cloudId)) {
     problems.jiraCloudId = `"${cloudId}" is not one of the Atlassian sites this connector reaches (${sites.map(siteShown).join(', ')})`
     return problems
@@ -1491,7 +1603,7 @@ export async function jiraAnswerProblems($: EngineInterface, answers: Readonly<R
   const names = [...new Set(named.map(entry => entry.name))]
   const jql = `project = ${jqlText(project)}${names.length === 0 ? '' : ` AND status in (${names.map(jqlText).join(', ')})`}`
   try {
-    await callJira($, server.name, JIRA_TOOLS.search, { cloudId, jql, fields: ['status'], maxResults: 1 })
+    await meetOn($, jira, TICKET_SEARCH, { site: cloudId, query: jql, fields: ['status'], limit: 1 })
   } catch (error) {
     if (!(error instanceof JiraRefused)) return problems
     for (const unknown of unknownJqlValues(error.said)) {
@@ -1505,11 +1617,59 @@ export async function jiraAnswerProblems($: EngineInterface, answers: Readonly<R
   return problems
 }
 
+/** A board godmode found without asking, and what told it. */
+type FoundBoard = { project: string; from: string }
+
+/** Whether a ticket exists on a site, by a real read; false when it does not or cannot be read. */
+async function hasTicket($: EngineInterface, jira: Pick<Jira, 'learn'>, cloudId: string, key: string) {
+  return meetOn($, jira, TICKET_READ, { site: cloudId, key }).then(
+    () => true,
+    () => false,
+  )
+}
+
 /**
- * The Jira part of a setup, after the tracker answer: the server (asked only when several
- * are connected), the site, the project, and the board's names for godmode's statuses,
- * offered from the statuses its issues are in. It stops at the first question nobody could
- * answer; the setup lists that one for the PM.
+ * The project this repo's work goes on, found without asking (D83): the one a pasted link or
+ * the person's words name, else the one the repo's own ticket keys name (checked on the
+ * board: among the projects the account sees, or by reading one of those tickets), else the
+ * only project the account sees. Undefined when nothing settles it, and the person is asked.
+ */
+async function findBoard($: EngineInterface, jira: Pick<Jira, 'learn'>, cloudId: string, projects: readonly JiraProject[], said: string | undefined, keys: readonly RepoKey[]): Promise<FoundBoard | undefined> {
+  const named = said === undefined ? undefined : projectKeyIn(said, projects)
+  if (named !== undefined) return { project: named, from: 'what you pasted' }
+  for (const key of keys.slice(0, 5)) {
+    const isSeen = projects.length > 0 ? projects.some(project => project.key.toUpperCase() === key.project) : await hasTicket($, jira, cloudId, key.sample)
+    if (isSeen) return { project: key.project, from: `the ticket keys in this repo's branches and commits (${key.sample})` }
+  }
+  const [only] = projects
+  return projects.length === 1 && only !== undefined ? { project: only.key.toUpperCase(), from: 'it being the only project your account sees' } : undefined
+}
+
+/**
+ * The site the board is on, found without asking (D83): the one a pasted link names, else
+ * the only one the connector reaches, else the one where a ticket the repo names exists.
+ */
+async function findSite($: EngineInterface, jira: Pick<Jira, 'learn'>, sites: readonly Site[], said: string | undefined, keys: readonly RepoKey[]): Promise<string | undefined> {
+  const host = said === undefined ? undefined : /[a-z0-9-]+\.atlassian\.net/i.exec(said)?.[0]?.toLowerCase()
+  const pasted = host === undefined ? undefined : sites.find(site => site.url !== undefined && jiraSiteOf(site.url) === host)
+  if (pasted !== undefined || (host !== undefined && sites.length === 0)) return pasted?.id ?? host
+  const [only] = sites
+  if (sites.length === 1 && only !== undefined) return only.id
+  const [key] = keys
+  if (key === undefined) return undefined
+  for (const site of sites.slice(0, 4)) if (await hasTicket($, jira, site.id, key.sample)) return site.id
+  return undefined
+}
+
+/**
+ * The Jira part of a setup, after the tracker answer (D83). godmode finds what it can by
+ * itself: the server (asked only when several current ones are connected), the site and the
+ * project (from a link or words the person gave, the ticket keys the repo already names,
+ * the projects the account sees), and the board's names for godmode's statuses, from the
+ * statuses its issues are in. What it found is shown once, in plain words with where it
+ * came from, for the person to keep or change; it asks only what it could not find, and
+ * takes a link, a name or a sentence for an answer. It stops at the first question nobody
+ * could answer; the setup lists that one for the PM.
  */
 export async function jiraSetup($: EngineInterface, given: Readonly<Record<string, Answer>>, ask: JiraAsk): Promise<JiraSetup> {
   const result: JiraSetup = { answers: {}, notes: [], boardStatuses: [] }
@@ -1520,7 +1680,9 @@ export async function jiraSetup($: EngineInterface, given: Readonly<Record<strin
     )
     return result
   }
-  const picked = servers.length === 1 ? { jiraServer: servers[0]?.name ?? '' } : await ask(serverQuestion(servers))
+  // One server, or one current connector among retiring ones (D82): nothing to ask.
+  const settled = servers.length === 1 ? servers[0] : currentAmong(servers)
+  const picked = settled !== undefined ? { jiraServer: settled.name } : await ask(serverQuestion(servers))
   if (picked === undefined) return result
   const server = pickServer(servers, picked.jiraServer)
   if (typeof server === 'string') {
@@ -1528,10 +1690,13 @@ export async function jiraSetup($: EngineInterface, given: Readonly<Record<strin
     return result
   }
   result.answers.jiraServer = server.name
+  const jira = { learn: await learnOn($, server, {}) }
+  const said = textOf(given.trackerLink)
+  const keys = textOf(given.jiraProject) === undefined ? await repoTicketKeys($) : []
 
-  const sites = textOf(given.jiraCloudId) === undefined ? sitesIn(await callJira($, server.name, JIRA_TOOLS.sites, {}).catch(() => [])) : []
-  const [onlySite] = sites
-  const site = textOf(given.jiraCloudId) !== undefined || sites.length !== 1 || onlySite === undefined ? await ask(siteQuestion(sites), result.answers) : { jiraCloudId: onlySite.id }
+  const sites = textOf(given.jiraCloudId) === undefined ? await sitesOn($, jira) : []
+  const foundSite = textOf(given.jiraCloudId) === undefined ? await findSite($, jira, sites, said, keys) : undefined
+  const site = foundSite !== undefined ? { jiraCloudId: foundSite } : await ask(siteQuestion(sites), result.answers)
   const cloudId = textOf(site?.jiraCloudId)
   if (cloudId === undefined) {
     if (site !== undefined) result.notes.push('The Jira site is left for later: the ticket tools say so until `/godmode setup` records it.')
@@ -1539,44 +1704,63 @@ export async function jiraSetup($: EngineInterface, given: Readonly<Record<strin
   }
   result.answers.jiraCloudId = cloudId
 
-  // A server found by name alone has unseen tools: its project list is simply tried.
-  const projects = textOf(given.jiraProject) === undefined && (server.tools.size === 0 || server.tools.has(JIRA_TOOLS.projects))
-    ? projectsIn(await callJira($, server.name, JIRA_TOOLS.projects, { cloudId }).catch(() => []))
-    : []
-  const projectAnswer = await ask(projectQuestion(projects), result.answers)
-  const project = textOf(projectAnswer?.jiraProject)?.toUpperCase()
-  if (project === undefined) {
-    if (projectAnswer !== undefined) result.notes.push('The Jira project is left for later: the ticket tools say so until `/godmode setup` records it.')
-    return result
+  const projects = textOf(given.jiraProject) === undefined ? await projectsOn($, jira, cloudId) : []
+  let board = textOf(given.jiraProject) === undefined ? await findBoard($, jira, cloudId, projects, said, keys) : undefined
+  const askProject = async () => {
+    const answer = await ask(projectQuestion(projects), result.answers)
+    const key = textOf(answer?.jiraProject)?.toUpperCase()
+    if (key === undefined && answer !== undefined) result.notes.push('The Jira project is left for later: the ticket tools say so until `/godmode setup` records it.')
+    return key
   }
+  let project = board?.project ?? (await askProject())
+  if (project === undefined) return result
   result.answers.jiraProject = project
 
-  const board = await boardStatuses($, server.name, cloudId, project)
-  result.boardStatuses = board.map(status => status.name)
-  const guess = guessMapping(board)
+  const readBoard = async (key: string) => {
+    const statuses = await boardStatuses($, jira, cloudId, key)
+    result.boardStatuses = statuses.map(status => status.name)
+    return guessMapping(statuses)
+  }
+  let guess = await readBoard(project)
   const open = MAPPED.filter(status => textOf(given[JIRA_STATUS_KEYS[status]]) === undefined)
   for (const status of MAPPED) {
     const named = textOf(given[JIRA_STATUS_KEYS[status]])
     if (named !== undefined) result.answers[JIRA_STATUS_KEYS[status]] = named
   }
-  // A full guess from the board is offered whole: one question instead of four.
-  const isGuessed = board.length > 0 && open.every(status => guess[status] !== undefined)
-  if (open.length > 0 && isGuessed) {
-    const mapping = open.map(status => `${status} is "${guess[status] ?? ''}"`).join('; ')
+  const nameOf = (key: string) => projects.find(candidate => candidate.key.toUpperCase() === key)?.name
+  const shown = (key: string) => `${nameOf(key) === undefined ? key : `${nameOf(key)} (${key})`} on ${siteShown(sites.find(candidate => candidate.id === cloudId) ?? { id: cloudId, name: cloudId })}`
+  // What godmode found is shown once, whole: the board with what told it, and the statuses as it reads them.
+  const isGuessed = result.boardStatuses.length > 0 && open.every(status => guess[status] !== undefined)
+  if (board !== undefined || (open.length > 0 && isGuessed)) {
+    const mapping = open.length > 0 && isGuessed ? `godmode reads the board's statuses as: ${open.map(status => `${status} is "${guess[status] ?? ''}"`).join('; ')}.` : ''
+    const where = board === undefined ? '' : `godmode found your board without asking: ${shown(project)}, from ${board.from}. `
     const kept = await ask({
       key: 'jiraStatusMap',
       header: 'Jira mapping',
-      question: `godmode reads the board's statuses as: ${mapping}. Keep this mapping?`,
+      question: `${where}${mapping} ${board === undefined ? 'Keep this mapping?' : 'Keep this?'}`.replace(/\s+/g, ' ').trim(),
       choices: [
         { label: 'Keep it', value: 'keep' },
-        { label: 'Pick each', value: 'pick' },
+        { label: board === undefined ? 'Pick each' : 'Change something', value: 'pick' },
       ],
       half: 'shared',
     })
     if (kept === undefined) return result
     if (kept.jiraStatusMap === 'keep') {
-      for (const status of open) result.answers[JIRA_STATUS_KEYS[status]] = guess[status] ?? ''
-      return result
+      if (board !== undefined) result.notes.push(`godmode found the Jira board by itself: ${shown(project)}, from ${board.from}.`)
+      if (open.length > 0 && isGuessed) {
+        for (const status of open) result.answers[JIRA_STATUS_KEYS[status]] = guess[status] ?? ''
+        return result
+      }
+    } else if (board !== undefined) {
+      // The board godmode found is not the one: the person names it, in any words.
+      board = undefined
+      project = await askProject()
+      if (project === undefined) {
+        delete result.answers.jiraProject
+        return result
+      }
+      result.answers.jiraProject = project
+      guess = await readBoard(project)
     }
   }
   for (const status of open) {

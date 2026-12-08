@@ -81,6 +81,18 @@ Since 0.9.1, ticket branches follow the project's own naming, as a pattern such 
 the ticket key out of the branch, a doc that states it, or the shape of the team's recent
 branches, and asks only when none shows one. godmode treats as its own only the branches it
 recorded making. `/godmode setup` (topic `branches`) changes the pattern.
+Since 0.10.0, godmode writes its own rules about the tools a project uses instead of
+shipping them: how it calls the tracker and where each field sits in the answer is learned
+from the tools connected to your session, checked on a real answer and saved for the
+project, then learned again by itself when a tool or an answer changes (one line in the
+transcript says so). Setup finds the Jira site, project and statuses itself, from a link
+you paste, a name you say, or the ticket keys your branches and commits already use, and
+shows what it found once; it no longer asks for a project key. `/godmode audit` lists the
+learned rules and checks each read against the tracker.
+Jira is the only ticket tracker godmode works with for now. The learning itself is general,
+but the instructions it digs with (how to find the connector, how to search, how statuses
+map) are written for Jira; another tracker could be read but not written to. More trackers
+are planned.
 After a godmode update, `/godmode audit` checks
 each project's saved setup against the new version and the project as it is now, in the
 open session; it changes nothing until you pick the fixes. `/godmode reset` wipes every

@@ -435,3 +435,12 @@ Learned while making `dispatch-panel` 1.5.5 step aside for `godmode`.
   stand-in whose `command.run` hook called a helper declared in the file was skipped, and
   every command reached the bottom ("no implementation for command.run"). Keep each check
   inside the hook.
+- **`$` is never passed to a property call.** The engine follows `$` only into function
+  declarations of the module's own files, so `ctx.call($, ...)` on an object's method stops
+  the module from loading ("$ itself is passed as an argument"), and so does passing `$` to
+  a function that is a parameter or a local of the same name as a declared one. A context
+  object that needs the engine gets it from its maker: a function declaration that takes
+  `$` and returns closures over it (`godmode`'s `learnOn`).
+- **In a test, the harness's `$` is not an engine until the mod's command ran.** A helper
+  called directly (a backend, `meet`) takes a hand-made `$` (`worldEngine(world)` plus the
+  nouns it calls: `tool.list`, `mcp.call`, `ui.log`, `model.complete`), not the test's `$`.

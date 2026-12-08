@@ -122,6 +122,11 @@ export interface TicketBackend {
   /** `list`, with lines for the PM beside the tickets, such as an issue the tracker no longer has. */
   listNoted?(filter: TicketFilter): Promise<{ headers: TicketHeader[]; notes: string[] }>
   comment(id: string, comment: TicketComment): Promise<TicketHeader>
+  /**
+   * One ticket read live from the tracker, whether or not godmode filed or moved it: undefined
+   * only when the tracker says there is no such ticket; a failed read throws, saying so (D82).
+   */
+  read?(id: string): Promise<TicketHeader | undefined>
 }
 
 /** A ticket call the model can correct: an unknown id, a bad field, a tracker not built yet. */
@@ -401,6 +406,7 @@ const readable = (backend: TicketBackend): TicketBackend => ({
   move: (id, change) => backend.move(id, change).catch((error: unknown) => Promise.reject(asTicketError(error))),
   list: filter => backend.list(filter).catch((error: unknown) => Promise.reject(asTicketError(error))),
   comment: (id, comment) => backend.comment(id, comment).catch((error: unknown) => Promise.reject(asTicketError(error))),
+  ...(backend.read === undefined ? {} : { read: (id: string) => (backend.read?.(id) ?? Promise.resolve(undefined)).catch((error: unknown) => Promise.reject(asTicketError(error))) }),
 })
 
 /**

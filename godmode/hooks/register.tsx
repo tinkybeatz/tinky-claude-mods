@@ -23,6 +23,7 @@ import {
   serveReviewVerdict,
   takePendingReviews,
   ticketMoveCheck,
+  useAsks,
 } from './loop'
 import type { LoopCache } from './loop'
 import { changedConventions, godmodeVersionOf, projectOf, readNote } from './storage'
@@ -407,6 +408,8 @@ export const register: Register = on => {
     const startedAt = await $.clock.now()
     const started = await next(plan.input)
     if (started.agentId !== undefined) await paneSpawned($, plan.input, started.agentId, startedAt).catch(() => undefined)
+    // The person's asks this spawn relied on are used up once it started (D82).
+    if (started.agentId !== undefined && plan.asks !== undefined) await useAsks($, plan.asks)
     if (started.agentId !== undefined && plan.record !== undefined) {
       await recordAgent($, started.agentId, plan.record)
       await recordDevDispatch($, cache, started.agentId, plan.record).catch(() => undefined)

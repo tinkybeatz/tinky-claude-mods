@@ -9,6 +9,8 @@ export type FakeIssue = {
   status: string
   created?: string
   creator?: string
+  /** The reporter's account; the "Atlassian MCP" server's compact view gives it, and no creator. */
+  reporter?: string
   /** What a board scan reads, with every field asked for (`*all`). */
   type?: string
   sprint?: { name: string; state: 'active' | 'future' | 'closed' }[]
@@ -70,6 +72,8 @@ export type FakeJira = {
   fieldsMeta?: Record<string, { fieldId: string; name: string; required: boolean; defaultValue?: unknown }[]>
   /** Search rows as `{ issues: { nodes, pageInfo } }`, the "Atlassian MCP" server's shape. */
   isNodes?: boolean
+  /** `getJiraIssue` answers its one issue as `{ issues: { nodes: [issue] } }`, as the "Atlassian MCP" server does. */
+  isIssueInNodes?: boolean
   /** A search the session finds too large: answered with the saved-file notice, not the result. */
   isTooLarge?: (args: Record<string, unknown>) => boolean
   /** The person's Atlassian account id, as `atlassianUserInfo` answers it; absent, the call fails. */
@@ -199,7 +203,8 @@ const issueRow = (jira: FakeJira, issue: FakeIssue, isAll = false, isMapped = fa
   const category = jira.statuses.find(status => status.name === issue.status)?.category ?? 'indeterminate'
   const status = jira.statusShape === 'name' ? { status: issue.status } : jira.statusShape === 'none' ? {} : { status: { name: issue.status, statusCategory: { key: category } } }
   const creator = issue.creator === undefined ? {} : { creator: { accountId: issue.creator, displayName: issue.creator } }
-  return { key: issue.key, fields: { summary: issue.summary, ...status, ...creator, created: issue.created ?? '2026-10-16T09:00:00.000+0000', ...(isAll ? allFields(issue, isMapped) : {}) } }
+  const reporter = issue.reporter === undefined ? {} : { reporter: { accountId: issue.reporter, displayName: issue.reporter } }
+  return { key: issue.key, fields: { summary: issue.summary, ...status, ...creator, ...reporter, created: issue.created ?? '2026-10-16T09:00:00.000+0000', ...(isAll ? allFields(issue, isMapped) : {}) } }
 }
 
 /** An issue's comments as Jira gives them, oldest first, each dated a minute after the last. */
@@ -346,7 +351,8 @@ const answer = (jira: FakeJira, tool: string, args: Record<string, unknown>): un
     const row = issueRow(jira, issue)
     // This server embeds the comments when asked for the `comment` field; the other only counts them.
     const isAsked = Array.isArray(args.fields) && args.fields.includes('comment') && jira.flavour === 'listing'
-    return isAsked ? { ...row, fields: { ...row.fields, comment: { comments: commentRows(jira, issue.key), total: commentRows(jira, issue.key).length } } } : row
+    const one = isAsked ? { ...row, fields: { ...row.fields, comment: { comments: commentRows(jira, issue.key), total: commentRows(jira, issue.key).length } } } : row
+    return jira.isIssueInNodes === true ? { issues: { nodes: [{ id: String(90_000 + jira.calls.length), ...one }] } } : one
   }
   if (tool === 'getTransitionsForJiraIssue') return { transitions: transitionsOf(jira, issue) }
   if (tool === 'transitionJiraIssue') {

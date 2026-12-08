@@ -971,3 +971,80 @@ D69)" notes above mark where D69-D73 change earlier decisions.
     showing it all, the head keeps to the title and the open items.
   - **Lines only as the fallback.** With no side pane up (another indicator, or a terminal
     too narrow to place it), the transcript lines stay as the full summary, as before.
+
+- **D82. An existing tracker ticket works like one godmode filed — decided by Gael
+  2026-12-07.** A ticket that existed before godmode, filed by a colleague and back from QA,
+  could not be marked ready or given to a dev agent. godmode read the current Atlassian
+  connector's single-issue answer, `{ issues: { nodes: [issue] } }`, as no issue at all, so
+  both the creator read and the status read failed, and the dispatch said "no such ticket".
+  - **One reader for one issue.** Every read of a single issue goes through one function that
+    knows each wrapper the servers use (`result`/`data`, `issue`, `issues` as a list or as
+    `{ nodes }`, the bare issue). The creator read falls back to the reporter, which the
+    compact view has. List answers are unwrapped the same way everywhere.
+  - **The current connector first.** With several Atlassian servers attached and no setup
+    answer naming one, godmode uses the current "Atlassian MCP" server over the retiring
+    "Rovo" ones, and setup no longer asks. A server the setup named still wins.
+  - **An ask is used once the action succeeded.** A recorded ask (`allow_once`) is used up
+    only when the call it covers ran without an error: a ticket move once it is written, a
+    tool call once it returned, a spawn once the agent started. A failed attempt leaves it
+    for the retry, within its hour.
+  - **Read live, and say what is true.** A ticket a dev brief names that is not among
+    godmode's own is read live from the tracker. Only the tracker's own "does not exist"
+    says there is no such ticket; any other failure says godmode could not read it just now,
+    and why. An existing ticket, in any status, is taken into the loop by a move (marked
+    ready, say) or by its dispatch.
+  - **Taken in is not owned.** godmode marks a ticket it took on but did not file as
+    adopted. Under "careful", the person's ask is what takes someone else's ticket in, and
+    the loop then moves it like its own; a direct edit or delete of it through the
+    connector still asks first.
+
+- **D83. godmode writes its own rules about the project's tools — decided by Gael
+  2026-12-08.** This is godmode's core design, and it supersedes every place where godmode
+  assumed what a tool is called, what it takes or how it answers (D82's "one reader that
+  knows each wrapper" included). The bug behind D82 was not one missing wrapper: godmode was
+  built expecting the tracker to answer in a shape written into its code, and the connector
+  answered in another. Gael: "we need systems that will work whatsoever. for that we need a
+  system that looks for everything it needs on its own", and "i don't think the strict and
+  rigid rules are necessarily bad ... but instead of having hard rules for godmode, godmode
+  reading and setting its own hard rules".
+  - **Strict rules, written by godmode.** godmode explores the project and its tools and
+    turns what it finds into rules saved for that project. The code follows a saved rule as
+    it is. When a rule stops matching the world, godmode looks again and rewrites it.
+  - **A need, and a rule that meets it.** A need says what godmode wants in no tool's words
+    ("read a ticket: its key, title, status, who created it"). A learned rule says how the
+    tools connected here meet it: which server, which tool, the arguments, and where each
+    field sits in the answer, with the real answer that proved it and the date. One file per
+    need, in the person's own godmode folder for the project (`learned/`, beside the
+    tracker's records), since a rule names a server and server names differ per person.
+  - **Learned by trying, checked by code.** godmode finds the connected servers and tools
+    at run time, tries real read-only calls, and a model works out the tool, its arguments
+    and where the fields sit when what it ships does not fit. The code checks every rule on
+    the real answer before saving it (the ticket read back is the ticket asked for); a rule
+    nothing proved is never saved. The tool names and shapes godmode ships are hints tried
+    first, never the only way. A write is never used to learn: a change is made once, as the
+    change that was asked for, and one that ran is never made again in another shape.
+  - **Learned again when it stops matching.** A tool that is gone, a field that moved, an
+    answer that cannot be read: godmode learns the rule again once, retries, and logs one
+    line saying the rule was rewritten and why. Only then does it report "could not read X",
+    with the reason. A failed attempt never overwrites a rule that worked, and a need that
+    could not be learned is not put to the model again for a day.
+  - **Setup looks before it asks, and takes any answer.** For the tracker, the person
+    pastes any link (a board, a ticket), says a name, writes a sentence, or says nothing.
+    godmode finds the site, the project and the board's statuses itself: from the link, the
+    projects the account sees, the ticket keys the repo's branches and commits already name,
+    and real tickets read to check. It never asks for a project key or a site id as such.
+    What it found is shown once, in plain words with where it came from, to keep or change.
+  - **Safety stays in code.** The asks before risky actions, and never writing to someone
+    else's work unasked, are not learned and not negotiable by a rule.
+  - **The audit covers the rules.** `/godmode audit` lists the learned rules, makes each
+    read again against the tracker as it is, learns again the ones that no longer match,
+    and lists a change with the day it last worked, without trying it.
+  - **First applied to the tracker.** Every tracker read and write goes through a learned
+    rule: one ticket, searches, moves, comments, filing, the account, sites, projects,
+    ticket types and their fields. The needs are tracker-neutral; the hints, the search
+    language (JQL) and the server discovery are still Atlassian's, the only tracker tested.
+  - **Still carrying fixed assumptions, to move onto learned rules next:** the PR host
+    (`gh` commands and their answer shapes, GitHub only), CI and branch-protection reads,
+    the scan's stack and command detection (package-manager files it knows by name), the
+    commit-hook and branch-name detection, the QA signals' reads, and the ticket-rules
+    scan's custom-field handling.

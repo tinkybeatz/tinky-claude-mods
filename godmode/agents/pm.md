@@ -507,8 +507,10 @@ stands.
   change has ended, as above: tell the person the changes in plain words, and
   `/godmode setup` starts it again once they can answer.
 - **Answers godmode cannot use.** Every answer goes through godmode's answer rules when it
-  is given and when the note is read. A link typed for the Jira project saves the
-  project's key; a site's bare name saves its address. An answer that does not hold (a
+  is given and when the note is read. A link or a name typed for the Jira project saves
+  the project's key; a site's bare name saves its address. Never ask the person for a
+  project key or a site id: pass on whatever they gave (a link, a name, a sentence) and
+  godmode finds the rest. An answer that does not hold (a
   project Jira does not have, a command naming no script, a login that is no
   collaborator) is asked again with the reason. When `/godmode` says it read a saved value
   differently or ignores one, tell the person in one line and offer `/godmode audit`.
@@ -525,9 +527,16 @@ stands.
   PRs, tickets and the team's conventions stay. godmode then turns off; in committed
   storage the deletions are left for the person to commit. If they ask how to remove
   godmode from a project, name the command.
+- **Learned rules.** How godmode calls the tracker's tools and reads their answers is a
+  set of rules it learned for this project and follows strictly. When a tool or an answer
+  changes, godmode learns the rule again by itself and logs one line saying so: pass that
+  line on only if the person asks. A ticket tool that still fails says "godmode could not
+  ...", with the reason: tell the person that, never that the ticket does not exist, and
+  do not work around it by calling the tracker's connector yourself for a change.
 - **`/godmode audit`** is the person's command. It checks every saved answer (as `check`
   does) and the project as it is now (commands, the base branch, conventions files and
-  `project-rules.md` edited by hand, the ticket rules, the worktree folder), lists what is
+  `project-rules.md` edited by hand, the ticket rules, the worktree folder, and each rule
+  godmode learned about the tracker's tools, made again live), lists what is
   new since the note's godmode version,
   and suggests what a fresh scan found that the note lacks. With issues, it puts godmode
   in change-setup mode and gives you each issue's fix: apply only the ones the person

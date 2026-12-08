@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { answerIssueLines, checkAnswer, cleanAnswers, jiraProjectKeyOf, jiraSiteOf } from '../hooks/answers'
-import { sitesIn, unknownJqlValues } from '../hooks/jira'
+import { sitesOf, unknownJqlValues } from '../hooks/jira'
 import { peopleQaQuestion, resolveAnswer } from '../hooks/questionnaire'
 import type { Question } from '../hooks/questionnaire'
 import { pnpmWorkspacesIn, scriptUseOf } from '../hooks/verify'
@@ -47,7 +47,7 @@ test('an Atlassian site is a cloud id kept as it is, else the host the servers t
 })
 
 test('each answer key has its rule: tidied where safe, refused with a reason where not, empty always passes', () => {
-  expect(checkAnswer('jiraProject', 'nope nope')).toEqual({ problem: expect.stringContaining('is not a Jira project key') })
+  expect(checkAnswer('jiraProject', 'nope nope')).toEqual({ problem: expect.stringContaining('could not tell which Jira project') })
   expect(checkAnswer('testCommand', ' `pnpm   test` ')).toEqual({ value: 'pnpm test' })
   expect(checkAnswer('testCommand', 'none')).toEqual({ value: '' })
   expect(checkAnswer('qaApprovers', '@alice, bob and acme/qa')).toEqual({ value: 'alice, bob, acme/qa' })
@@ -95,14 +95,13 @@ test('a sentence typed under Other on the QA signals maps its words to the choic
   expect(vague.note).toContain('"Slack" named none of the choices')
 })
 
-test('Atlassian\'s site lists are read in each server\'s shape, each site once', () => {
-  const wrapped = { data: { resources: [{ cloudId: 'a82b720b-bd01-4d4f-b4ca-ceee3ce5df74', url: 'https://acme.atlassian.net', products: [] }] } }
-  expect(sitesIn(wrapped)).toEqual([{ id: 'a82b720b-bd01-4d4f-b4ca-ceee3ce5df74', name: 'acme', url: 'https://acme.atlassian.net' }])
+test('the sites a rule read are listed once each, and one with no name is named by its address', () => {
+  expect(sitesOf([{ id: 'a82b720b-bd01-4d4f-b4ca-ceee3ce5df74', url: 'https://acme.atlassian.net' }])).toEqual([{ id: 'a82b720b-bd01-4d4f-b4ca-ceee3ce5df74', name: 'acme', url: 'https://acme.atlassian.net' }])
   const perProduct = [
-    { id: 'x-1', name: 'acme', url: 'https://acme.atlassian.net', scopes: ['read:confluence'] },
-    { id: 'x-1', name: 'acme', url: 'https://acme.atlassian.net', scopes: ['read:jira-work'] },
+    { id: 'x-1', name: 'acme', url: 'https://acme.atlassian.net' },
+    { id: 'x-1', name: 'acme', url: 'https://acme.atlassian.net' },
   ]
-  expect(sitesIn(perProduct)).toHaveLength(1)
+  expect(sitesOf(perProduct)).toHaveLength(1)
 })
 
 test('Jira\'s JQL error names each unknown project and status', () => {

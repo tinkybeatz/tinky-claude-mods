@@ -226,7 +226,7 @@ test('jira runs the Jira questions again without the tracker one, the current pr
   resultOf(await call($, 'setup_finish'))
 
   expect(person.asked).toEqual(['Jira project', 'Jira mapping', 'Save setup'])
-  expect(person.offered['Jira project']?.[0]).toBe('APP (App) (current)')
+  expect(person.offered['Jira project']?.[0]).toBe('App (APP) (current)')
   expect(sharedNote(world).answers).toEqual({ ...onJira, jiraProject: 'OPS' })
 })
 

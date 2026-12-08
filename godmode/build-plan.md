@@ -8,6 +8,24 @@ decisions it implements. Where the plan and the log disagree, the log wins.
 Target: a Claude Code mod in `tinky-claude-mods/godmode/`, independent of dispatch-panel
 (D43), self-contained (D2), working on any stack (D1).
 
+## What godmode is
+
+godmode adapts to the project it is installed in; the project never adapts to godmode.
+Every fix and every feature is checked against these four lines before it is built
+(D78, D83):
+
+- **It finds what it needs by itself.** It explores the project and the tools connected to
+  the session, and asks the person only what it could not find. An answer can be a link, a
+  name or a sentence: godmode digs from there.
+- **Its rules are strict, and it writes them itself.** What it finds becomes rules saved
+  for that project, which the code follows as they are. No tool's name, arguments or answer
+  shape is taken for granted: what godmode ships about a tool is a hint, kept only once a
+  real answer bears it out.
+- **When a rule stops matching, it looks again.** It learns the rule again, says so in one
+  line, and keeps the old rule when it cannot.
+- **The project's own rules come first, and safety stays in code.** Policy is the
+  project's (D78); the asks before risky actions are godmode's and are never learned.
+
 ---
 
 ## Milestones
@@ -25,6 +43,20 @@ proven first on a repo set up by hand.
 
 ## Status (2026-11-16)
 
+- 0.10.0 (2026-12-08), learned rules (D83): godmode writes its own strict rules about the
+  project's tools. Each need of the tracker (read a ticket, search, move, comment, file,
+  the account, sites, projects, ticket types and fields) is met by a rule godmode learned
+  from the connected tools, checked on a real answer and saved per project; a rule that
+  stops matching is learned again once, with one line saying so, and the old rule stays
+  when it cannot be. The tool names and shapes godmode ships are hints tried first; a model
+  reads whatever else is connected, with read-only calls, and the code checks its answer.
+  Setup finds the Jira site, project and statuses itself (a pasted link, a name, the ticket
+  keys the repo names) and shows them once; it no longer asks for a project key.
+  `/godmode audit` lists the learned rules and checks each read live. This folds in 0.9.3
+  (D82): existing tickets are taken into the loop, a recorded ask survives a failed
+  action, and "could not read" is never "no such ticket". Not yet run live. Still on fixed
+  assumptions: the PR host, CI and protection reads, stack and command detection, the QA
+  signals' reads.
 - 0.9.0 (2026-12-02), setup from the project's own word (D79): ticket rules come from written
   rules in the repo or in Jira first, then the pattern in the team's latest tickets (everyone's,
   shown as a few plain sentences to confirm), then the person, godmode's basic ticket template
@@ -451,6 +483,25 @@ QA is one of four modes per repo, asked at setup: `human-pr`, `human-staging`, `
    pass or at a later commit than the pass, merge allowed in `human-staging`); the prompt
    line from a ticket store on disk, with `gh` answered beneath the plugin; a fail
    opening a linked ticket that is not marked ready.
+
+---
+
+## Step 13b — Learned rules for the remaining areas (after D83)
+
+D83 made godmode learn its own rules about the tools a project uses (learn, check on a real
+answer, save, learn again when it stops matching). Only the ticket tracker works that way
+so far, and only Jira. Still to convert, each to the same mechanism:
+
+- **More ticket trackers.** The digging instructions are written for Jira: finding the
+  connector, the search language, the status mapping. Another tracker can be read but not
+  written to. Each tracker gets its own instructions; the mechanism stays shared.
+- **The PR host.** godmode assumes GitHub through the `gh` command line for every PR read
+  and write.
+- **CI and branch protection.** Where the checks live and how protection is read are fixed.
+- **Command detection.** The test, build and start commands are found from fixed places per
+  stack, as are the commit hooks and branch names.
+- **QA signals.** How a QA pass or fail is recognised (labels, comments, statuses) is fixed.
+- **Custom fields in the ticket-rules scan.**
 
 ---
 

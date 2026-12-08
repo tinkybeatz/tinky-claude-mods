@@ -1843,3 +1843,90 @@ test('no refusal anywhere suggests switching a rule off: each names the ask that
     expect([refusal.deny, /\/godmode (setup|off)|\(setting|To change the rule|loosen the rule|switch (it|this|the rule) off|turn (it|this|the rule) off/i.test(refusal.deny ?? '')]).toEqual([refusal.deny, false])
   }
 })
+
+// ---------------------------------------------------------------------------
+// Existing Jira tickets godmode never filed (D82)
+
+const ON_PROJ = { tracker: 'jira', jiraCloudId: '0c5e2f7a-1d3b-4e8f-9a6c-2b7d4e1f3a90', jiraProject: 'PROJ', qaMode: 'none', qaWaitStatus: 'In QA' }
+
+/**
+ * The "Atlassian MCP" server as it answers: one issue as `{ issues: { nodes: [issue] } }`, its
+ * compact view with a reporter and no creator. A colleague filed PROJ-12, now back from QA.
+ */
+const projBoard = (overrides: Parameters<typeof makeJira>[0] = {}) => {
+  const jira = makeJira({ flavour: 'runner', isIssueInNodes: true, isNodes: true, projects: [{ key: 'PROJ', name: 'Project' }], account: 'acc-me', ...overrides })
+  jira.issues.set('PROJ-12', { key: 'PROJ-12', summary: 'Navigation bar flickers', status: 'In QA', reporter: 'acc-sam' })
+  return jira
+}
+
+const transitionOn = ($: Engine, key: string) =>
+  call($, { tool: `mcp__${RUNNER_SERVER}__transitionJiraIssue`, cloudId: 'acme.atlassian.net', issueIdOrKey: key, transitionId: '1', agentId: 'agent-x' })
+
+test('careful: an existing colleague\'s Jira ticket, answered as `{ issues: { nodes } }`, is marked ready once the person asks, and its dev dispatch follows', async ($, on) => {
+  const jira = projBoard()
+  const loop = await startLoop($, on, { shared: ON_PROJ, personal: { jiraServer: RUNNER_SERVER }, beneath: below => mountJira(below, jira) })
+
+  const refused = await call($, { tool: 'mcp__godmode__ticket_move', id: 'PROJ-12', ready: true })
+  expect(refused.deny).toContain('(PROJ-12: someone else created PROJ-12)')
+
+  await allowOnce($, 'others-ticket', 'PROJ-12')
+  const moved = await call($, { tool: 'mcp__godmode__ticket_move', id: 'PROJ-12', ready: true })
+  expect(moved.deny).toBeUndefined()
+  expect(String(moved.result)).toContain('PROJ-12')
+
+  const started = await spawn($, 'godmode:dev', 'Build PROJ-12.')
+  expect(started.deny).toBeUndefined()
+  expect(loop.spawned.at(-1)?.prompt).toContain('PROJ-12')
+  // Taking it into the loop does not make it the person's own: a direct edit still asks first.
+  expect((await transitionOn($, 'PROJ-12')).deny).toContain('(PROJ-12: someone else created PROJ-12)')
+})
+
+test('a ticket move that fails leaves the person\'s recorded ask for the retry, and says godmode could not read the ticket', async ($, on) => {
+  const jira = projBoard()
+  await startLoop($, on, { shared: ON_PROJ, personal: { jiraServer: RUNNER_SERVER }, beneath: below => mountJira(below, jira) })
+  await call($, { tool: 'mcp__godmode__ticket_move', id: 'PROJ-12', ready: true })
+  await allowOnce($, 'others-ticket', 'PROJ-12')
+
+  jira.fail = tool => (tool === 'getJiraIssue' ? 'Service temporarily unavailable' : undefined)
+  const failed = await call($, { tool: 'mcp__godmode__ticket_move', id: 'PROJ-12', ready: true })
+  expect(failed.deny).toContain('godmode could not read PROJ-12 just now')
+  expect(failed.deny).not.toContain('no such ticket')
+
+  jira.fail = undefined
+  expect((await call($, { tool: 'mcp__godmode__ticket_move', id: 'PROJ-12', ready: true })).deny).toBeUndefined()
+  // That move used the ask up: the next one asks again.
+  expect((await call($, { tool: 'mcp__godmode__ticket_move', id: 'PROJ-13', ready: true })).deny).toBeDefined()
+})
+
+test('a direct Jira edit that fails leaves the recorded ask; one that runs uses it up', async ($, on) => {
+  const jira = projBoard()
+  const jiraSays = { isRefusing: false }
+  await startLoop($, on, {
+    shared: ON_PROJ,
+    personal: { jiraServer: RUNNER_SERVER },
+    beneath: below => {
+      mountJira(below, jira)
+      below('tool.call', { tool: `mcp__${RUNNER_SERVER}__transitionJiraIssue` }, (_$, e, next) => (jiraSays.isRefusing ? ({ result: 'Jira refused', isError: true } as never) : next(e)))
+    },
+  })
+  await allowOnce($, 'others-ticket', 'PROJ-12')
+
+  jiraSays.isRefusing = true
+  expect((await transitionOn($, 'PROJ-12')).isError).toBe(true)
+  jiraSays.isRefusing = false
+  expect((await transitionOn($, 'PROJ-12')).deny).toBeUndefined()
+  expect((await transitionOn($, 'PROJ-12')).deny).toContain('someone else created PROJ-12')
+})
+
+test('a dev dispatch names a ticket godmode never filed: read live, it says whether it exists, could not be read, or needs a ready mark', async ($, on) => {
+  const jira = projBoard()
+  await startLoop($, on, { shared: ON_PROJ, personal: { jiraServer: RUNNER_SERVER, care: 'not-careful' }, beneath: below => mountJira(below, jira) })
+
+  expect((await spawn($, 'godmode:dev', 'Build PROJ-12.')).deny).toContain('PROJ-12 is not marked ready')
+  expect((await spawn($, 'godmode:dev', 'Build PROJ-99.')).deny).toContain('the tracker says there is no such ticket')
+
+  jira.fail = tool => (tool === 'getJiraIssue' ? 'Service temporarily unavailable' : undefined)
+  const unread = await spawn($, 'godmode:dev', 'Build PROJ-12.')
+  expect(unread.deny).toContain('godmode could not read PROJ-12 just now')
+  expect(unread.deny).not.toContain('no such ticket')
+})

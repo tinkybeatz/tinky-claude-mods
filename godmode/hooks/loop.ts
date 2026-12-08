@@ -738,14 +738,16 @@ export function ticketMoveCheck($: EngineInterface, cache: LoopCache): MoveCheck
     const tickets = await openTicketsOf($, trackerOf(context.note.shared.answers), context.note.dir, { id: wanted, withFixes: change.status === 'done' })
     const ticket = tickets.find(header => header.id.toUpperCase() === wanted)
     // Someone else's Jira ticket is a risky action under "careful" (D78): the person created it, godmode filed it, or they ask.
+    // The ask is used up only once the move is written (D82): a failed move leaves it for the retry.
     if (ticket === undefined && trackerOf(context.note.shared.answers) === 'jira' && context.settings.care === 'careful') {
       const owner = await jiraOwnership($, context.project, wanted)
       if (!owner.isOwn) {
-        const held = await withAsks($, [{ action: 'others-ticket', target: wanted, state: owner.why }])
-        if (held.length > 0) throw new TicketError(riskyRefusal(held))
+        const covered = await coveringAsks($, [{ action: 'others-ticket', target: wanted, state: owner.why }])
+        if (covered.missing.length > 0) throw new TicketError(riskyRefusal(covered.missing))
+        return { change, written: async () => (await useAsks($, covered.asks), undefined) }
       }
     }
-    // No such ticket: the move itself says so.
+    // Not one of godmode's tickets: the move reads it live, adopts it, or says why it cannot.
     if (ticket === undefined) return { change }
     const { qaMode } = context.settings
     const isFixRound = qaWord === 'failed' && qaMode !== 'human-staging'
@@ -852,7 +854,7 @@ async function botFirstRefusal(
 /** What the gate decided: a refusal, or what `afterToolCall` needs once the call ran. */
 export type ToolDecision =
   | { deny: string }
-  | { deny?: undefined; isMain: boolean; agentId?: string; agent?: DispatchedAgent; opensPr: boolean; merges: string[]; notes: string[] }
+  | { deny?: undefined; isMain: boolean; agentId?: string; agent?: DispatchedAgent; opensPr: boolean; merges: string[]; notes: string[]; asks: Ask[] }
 
 /** The texts a commit or PR command carries: the command line and any file it reads its body from. */
 async function textsOf($: EngineInterface, command: string, step: ShellStep) {
@@ -908,7 +910,7 @@ async function ownLoopState($: EngineInterface, context: LoopContext, pr: string
  * not done at the current commit. A PR godmode did not make has no such step. The person's ask
  * marks it ready as it is: it is their work too.
  */
-async function readyRefusal($: EngineInterface, cache: LoopCache, context: LoopContext, pr: string) {
+async function readyRefusal($: EngineInterface, cache: LoopCache, context: LoopContext, pr: string): Promise<string | Ask | undefined> {
   const choice = await hostOf($, context)
   if ('error' in choice) return undefined
   let head: string
@@ -920,7 +922,7 @@ async function readyRefusal($: EngineInterface, cache: LoopCache, context: LoopC
   }
   const own = await ownLoopState($, context, pr, head)
   if (!own.isOwn || own.missing.length === 0) return undefined
-  if (await takeAsk($, 'ready-as-is', pr)) return undefined
+  if (await hasAsk($, 'ready-as-is', pr)) return { action: 'ready-as-is', target: pr } satisfies Ask
   return `PR #${pr} is godmode's own work, and godmode marks it ready once its own checks pass at the current commit ${short(head)}: ${own.missing.join('; ')}. If the person asks for it ready as it is, record their words with mcp__godmode__allow_once (action: ready-as-is, target: ${pr}), then run it again. Nothing ran.`
 }
 
@@ -976,7 +978,7 @@ async function mergeDecision($: EngineInterface, cache: LoopCache, context: Loop
   const view = await readPrView($, context.project.root, pr)
   if ('error' in view) {
     if (!isCareful) return { notes: [`godmode merged PR #${pr} without checking its merge conditions: ${view.error}.`], asks: [] }
-    if (await takeAsk($, 'merge-anyway', pr, false)) return { notes: [`godmode could not read PR #${pr} (${view.error}); it merged on the person's "merge anyway".`], asks: [] }
+    if (await hasAsk($, 'merge-anyway', pr)) return { notes: [`godmode could not read PR #${pr} (${view.error}); it merged on the person's "merge anyway".`], asks: [{ action: 'merge-anyway', target: pr }] }
     return {
       deny: `godmode could not read PR #${pr} to check its merge conditions (${view.error}). Try again once GitHub answers. If the person says to merge it anyway, record their words with mcp__godmode__allow_once (action: merge-anyway, target: ${pr}), then run it again. Nothing ran.`,
     }
@@ -1134,12 +1136,12 @@ const TICKET_EDIT = /^mcp__.+__(transitionJiraIssue|editJiraIssue)$/
  */
 export async function decideToolCall($: EngineInterface, cache: LoopCache, e: ToolCallInput): Promise<ToolDecision> {
   const isMain = e.agentId === undefined
-  if ((await read($, isOn)) !== true) return { isMain, opensPr: false, merges: [], notes: [] }
+  if ((await read($, isOn)) !== true) return { isMain, opensPr: false, merges: [], notes: [], asks: [] }
   const input = e as unknown as Record<string, unknown> & { tool: string }
   const context = await loopContextOf($, cache)
   const settings = context?.settings ?? settingsOf({})
   const agent = e.agentId === undefined ? undefined : (await read($, agents))[e.agentId]
-  const allowed = { isMain, agentId: e.agentId, agent, opensPr: false, merges: [] as string[], notes: [] as string[] }
+  const allowed = { isMain, agentId: e.agentId, agent, opensPr: false, merges: [] as string[], notes: [] as string[], asks: [] as Ask[] }
 
   if (isMain && settings.isThinMainThread && (await read($, mode)) === 'coding') {
     const verdict = mainThreadVerdict(input, settings, await read($, mainThreadReads), $.plugin.root, await mainThreadAsks($))
@@ -1182,8 +1184,9 @@ export async function decideToolCall($: EngineInterface, cache: LoopCache, e: To
         asks.push(...decision.asks)
       }
       if (step.action === 'pr-ready' && step.isUndo !== true && step.pr !== undefined) {
-        const refusal = await readyRefusal($, cache, context, step.pr)
-        if (refusal !== undefined) return { deny: refusal }
+        const ready = await readyRefusal($, cache, context, step.pr)
+        if (typeof ready === 'string') return { deny: ready }
+        if (ready !== undefined) asks.push(ready)
       }
       if (settings.care === 'careful') held.push(...(await riskyIn($, cache, context, step, agent)))
       if (step.action === 'pr-open') allowed.opensPr = true
@@ -1192,10 +1195,12 @@ export async function decideToolCall($: EngineInterface, cache: LoopCache, e: To
     }
   }
   if (held.length > 0) {
-    const missing = await withAsks($, held)
-    if (missing.length > 0) return { deny: riskyRefusal(missing) }
+    const covered = await coveringAsks($, held)
+    if (covered.missing.length > 0) return { deny: riskyRefusal(covered.missing) }
+    asks.push(...covered.asks)
   }
-  for (const ask of asks) await takeAsk($, ask.action, ask.target)
+  // The asks are used up once the call ran without an error (D82): a failed call leaves them for the retry.
+  allowed.asks.push(...asks)
   return allowed
 }
 
@@ -1216,12 +1221,17 @@ async function hasAsk($: EngineInterface, action: AskAction, target: string) {
 }
 
 /** Uses up the person's ask for this action on this target: one ask, one action. Resolves whether there was one. */
-async function takeAsk($: EngineInterface, action: AskAction, target: string, isUsed = true) {
+async function takeAsk($: EngineInterface, action: AskAction, target: string) {
   const live = await liveUnlocks($)
   const found = live.find(unlock => unlock.action === action && targetKey(unlock.target) === targetKey(target))
   if (found === undefined) return false
-  if (isUsed) await update($, unlocks, () => live.filter(unlock => unlock !== found))
+  await update($, unlocks, () => live.filter(unlock => unlock !== found))
   return true
+}
+
+/** Uses up the asks an action relied on, once it succeeded (D82): one ask, one action. */
+export async function useAsks($: EngineInterface, asks: readonly Ask[]) {
+  for (const ask of asks) await takeAsk($, ask.action, ask.target)
 }
 
 /** The tools the person asked the PM to use itself, for their current message (D78). */
@@ -1230,19 +1240,24 @@ async function mainThreadAsks($: EngineInterface) {
 }
 
 /**
- * The risky actions no recorded ask covers. When every one is covered, their asks are used
- * up: one ask, one action on one target (D78).
+ * The risky actions no recorded ask covers, and the asks that cover the rest: one ask, one
+ * action on one target (D78). Nothing is used up here: the caller does that with `useAsks`
+ * once the action succeeded (D82).
  */
-async function withAsks($: EngineInterface, held: readonly Risky[]): Promise<Risky[]> {
+async function coveringAsks($: EngineInterface, held: readonly Risky[]): Promise<{ missing: Risky[]; asks: Ask[] }> {
   const live = await liveUnlocks($)
   const used = new Set<Unlock>()
-  const missing = held.filter(entry => {
+  const missing: Risky[] = []
+  const asks: Ask[] = []
+  for (const entry of held) {
     const found = live.find(unlock => !used.has(unlock) && unlock.action === entry.action && targetKey(unlock.target) === targetKey(entry.target))
-    if (found !== undefined) used.add(found)
-    return found === undefined
-  })
-  if (missing.length === 0) await update($, unlocks, () => live.filter(unlock => !used.has(unlock)))
-  return missing
+    if (found === undefined) missing.push(entry)
+    else {
+      used.add(found)
+      asks.push({ action: entry.action, target: entry.target })
+    }
+  }
+  return { missing, asks }
 }
 
 /**
@@ -1416,6 +1431,7 @@ export async function afterToolCall(
   result: ToolCallResult,
 ): Promise<ToolCallResult> {
   if (decision.deny !== undefined || result.deny !== undefined || result.isError === true) return result
+  await useAsks($, decision.asks)
   if ((await read($, isOn)) !== true) return result
   const context = await loopContextOf($, cache)
   const extra: string[] = []
@@ -1448,7 +1464,8 @@ export async function afterToolCall(
 // ---------------------------------------------------------------------------
 // Dispatch (D52, D58, D62) and the dev brief (D38, D47)
 
-export type SpawnPlan = { deny: string } | { deny?: undefined; input: AgentSpawnInput; record?: DispatchedAgent }
+/** A spawn's plan; `asks` are the person's asks it relies on, used up once the agent started (D82). */
+export type SpawnPlan = { deny: string } | { deny?: undefined; input: AgentSpawnInput; record?: DispatchedAgent; asks?: Ask[] }
 
 const parentOf = (path: string) => normalisePath(path).replace(/\/[^/]*$/, '') || '/'
 const baseNameOf = (path: string) => normalisePath(path).split('/').at(-1) ?? 'repo'
@@ -1575,8 +1592,10 @@ async function planDevSpawn($: EngineInterface, cache: LoopCache, context: LoopC
   } catch (error) {
     return { deny: `godmode could not read the tickets just now (${messageOf(error)}), so it cannot make ${id}'s worktree and brief. Try again once they can be read.` }
   }
-  const ticket = tickets.find(header => header.id.toUpperCase() === id)
-  if (ticket === undefined) return { deny: `The brief names ${id}, and there is no such ticket. File it first, or fix the id.` }
+  const listed = tickets.find(header => header.id.toUpperCase() === id)
+  const found = listed === undefined ? await unlistedTicket($, context, backend, id) : { ticket: listed, asks: [] }
+  if ('deny' in found) return { deny: found.deny }
+  const { ticket } = found
   if (ticket.status === 'done') return { deny: `${ticket.id} is done; a dev agent does not start on a done ticket.` }
   if (settings.requiresReadyTicket && !ticket.ready) {
     return {
@@ -1611,7 +1630,31 @@ async function planDevSpawn($: EngineInterface, cache: LoopCache, context: LoopC
       cwd: worktree,
     },
     record: { role: 'dev', ticket: ticket.id, worktree, branch, name: e.name },
+    asks: found.asks,
   }
+}
+
+/**
+ * A ticket a dev brief names that is not among godmode's own: read live from the tracker
+ * (D82), so an existing one, in any status, can be worked on. Only the tracker's own "no such
+ * ticket" says it does not exist; a failed read says godmode could not read it. Under
+ * "careful", someone else's Jira ticket needs the person's ask, as a move of it does.
+ */
+async function unlistedTicket($: EngineInterface, context: LoopContext, backend: TicketBackend, id: string): Promise<{ deny: string } | { ticket: TicketHeader; asks: Ask[] }> {
+  if (backend.read === undefined) return { deny: `The brief names ${id}, and there is no such ticket. File it first, or fix the id.` }
+  let ticket: TicketHeader | undefined
+  try {
+    ticket = await backend.read(id)
+  } catch (error) {
+    return { deny: `${messageOf(error).replace(/\.$/, '')}. Nothing was dispatched; try again once the tracker answers.` }
+  }
+  if (ticket === undefined) return { deny: `The brief names ${id}, and the tracker says there is no such ticket (or this account cannot see it). Fix the id, or file it first.` }
+  if (backend.tracker !== 'jira' || context.settings.care !== 'careful') return { ticket, asks: [] }
+  const owner = await jiraOwnership($, context.project, ticket.id)
+  if (owner.isOwn) return { ticket, asks: [] }
+  const covered = await coveringAsks($, [{ action: 'others-ticket', target: ticket.id, state: owner.why }])
+  if (covered.missing.length > 0) return { deny: riskyRefusal(covered.missing) }
+  return { ticket, asks: covered.asks }
 }
 
 /**
@@ -1623,12 +1666,20 @@ export async function planSpawn($: EngineInterface, cache: LoopCache, e: AgentSp
   const context = await loopContextOf($, cache)
   const settings = context?.settings ?? settingsOf({})
   const running = (await $.agent.list()).filter(agent => RUNNING_STATUSES.includes(agent.status))
-  if (running.length >= settings.agentCap && !(await takeAsk($, 'extra-agent', 'agent'))) {
+  const isPastCap = running.length >= settings.agentCap
+  if (isPastCap && !(await hasAsk($, 'extra-agent', 'agent'))) {
     const names = running.map(agent => agent.description || agent.type).slice(0, 8).join('; ')
     return {
       deny: `godmode runs at most ${settings.agentCap} agents at once, and ${running.length} are running (${names}). Wait for one to finish, or stop one, then dispatch again. If the person asks for this one to start now, record their words with mcp__godmode__allow_once (action: extra-agent, target: agent), then dispatch again.`,
     }
   }
+  const plan = await planRole($, cache, context, settings, e)
+  if (plan.deny !== undefined || !isPastCap) return plan
+  return { ...plan, asks: [...(plan.asks ?? []), { action: 'extra-agent', target: 'agent' }] }
+}
+
+/** A spawn's plan by its role, once the agent cap let it through. */
+async function planRole($: EngineInterface, cache: LoopCache, context: LoopContext | undefined, settings: LoopSettings, e: AgentSpawnInput): Promise<SpawnPlan> {
   const role = roleOf(e.subagentType)
   if (role === undefined) return { input: e }
   // A workflow's agent can only be refused, not rewritten; a dev one is noted, so a resume leaves its ticket to the workflow.

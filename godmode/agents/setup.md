@@ -82,8 +82,13 @@ relays it in a line or two.
    changes, is on when the scan found an app to run. A Jira answer brings the Jira
    questions right after the tracker one, read from the board: the Atlassian server
    (only when several are connected), the site, the project, and the board's status for
-   each of godmode's (one keep-or-pick question when the board's statuses give a full
-   guess). With no Atlassian server connected, setup asks none of them and only notes
+   each of godmode's. godmode looks before it asks: it finds the site and the project from
+   a link or words the person gave, the ticket keys the repo's branches and commits name,
+   and the projects their account sees, then shows what it found once, with where it came
+   from, for a keep-or-change answer. When it has to ask for the project, any answer does:
+   a link to the board or to a ticket, the project's name, a sentence. Never ask the person
+   for a project key or a site id, and never tell them to go and find one. With no
+   Atlassian server connected, setup asks none of them and only notes
    it: say in your report that the person connects it with `/mcp`, then runs
    `/godmode setup` again. Add an
    `extra` question only for a real gap you found and could not settle by reading, with
@@ -91,7 +96,8 @@ relays it in a line or two.
    the person mentions those when there are any. Never ask anything the scan or the files
    answered. If your brief carries answers the person already gave, pass them as `given`
    (`who`, `care`, `storage`, `tracker`, `mergeApprovals`, `qaMode`, `attribution`, ...),
-   the Jira ones included: `jiraServer`, `jiraCloudId`, `jiraProject`,
+   the Jira ones included (a board or ticket link the person pasted goes in `jiraProject`
+   as it is): `jiraServer`, `jiraCloudId`, `jiraProject`,
    `jiraTodoStatus`, `jiraDoingStatus`, `jiraReviewStatus`, `jiraDoneStatus`, and
    `jiraStatusMap` (`keep` or `pick`). `jiraServer` is a personal answer: each person's
    session names its Atlassian connector its own way, so it is never shared.
@@ -172,8 +178,8 @@ person's own and still open, and the confirm), then `setup_finish` with no argum
 - If a tool says the person did not answer a question, setup has stopped and godmode is
   off: stop at once and report that in one line. Do not call another setup tool.
 - Every answer passes godmode's answer rules and is checked against the world before it
-  is saved: a link typed for the Jira project becomes its key, a site's bare name its
-  address, and an answer that does not hold (a project Jira does not have, a status the
+  is saved: a link or a name typed for the Jira project becomes its key, a site's bare
+  name its address, and an answer that does not hold (a project Jira does not have, a status the
   board lacks, a command naming no script, a login that is no collaborator) is asked
   again with the reason. `setup_finish` refuses a setting of yours that does not hold,
   and says which and why: correct it or leave it out. Later, `/godmode audit` runs the

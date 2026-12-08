@@ -404,7 +404,9 @@ async function askAll($: EngineInterface, root: string, questions: readonly Ques
     Object.assign(answers, values)
     queue.unshift(...(question.followUps?.(answers) ?? []))
     if (question.key === 'tracker' && trackerKindOf(answers.tracker ?? '') === 'jira' && unasked.length === 0) {
-      const jira = await jiraSetup($, given, askOne)
+      // A link or words the person gave in place of a tracker's name (D83) are where the search for the board starts.
+      const jira = await jiraSetup($, answers.trackerLink === undefined ? given : { ...given, trackerLink: answers.trackerLink }, askOne)
+      delete answers.trackerLink
       Object.assign(answers, jira.answers)
       notes.push(...jira.notes)
       board = jira.boardStatuses

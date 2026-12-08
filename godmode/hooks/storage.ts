@@ -205,6 +205,21 @@ export async function trackerDirOf($: EngineInterface, project?: Project) {
   return `${dir}/tracker`
 }
 
+/** The folder of the rules godmode learned about this project's tools (D83). */
+export const LEARNED_FOLDER = 'learned'
+
+/**
+ * Where godmode keeps the rules it learned about the project's tools: beside the tracker's
+ * records, under Claude Code's configuration folder, since a rule names a server and server
+ * names differ per person.
+ */
+export async function learnedDirOf($: EngineInterface, project?: Project) {
+  const at = project ?? (await projectOf($))
+  const dir = noteDir(at, 'outside', await claudeDirOf($))
+  if (dir === undefined) throw new Error('no home folder to keep the learned rules in')
+  return `${dir}/${LEARNED_FOLDER}`
+}
+
 /**
  * The ignore lines a storage mode needs: committed mode ignores the personal note alone
  * (D61) in `.gitignore`, for every clone; gitignored mode the whole folder, in
