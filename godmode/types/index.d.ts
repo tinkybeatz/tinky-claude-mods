@@ -12,7 +12,7 @@ export type GodmodeMode = 'setup' | 'change-setup' | 'coding'
 export type SetupScope = 'full' | 'personal'
 
 /** The roles godmode dispatches (D33); the PM is the main thread. */
-export type GodmodeRole = 'dev' | 'reviewer' | 'setup' | 'researcher' | 'qa'
+export type GodmodeRole = 'dev' | 'reviewer' | 'setup' | 'researcher' | 'qa' | 'docs'
 
 /** An agent godmode saw start, by the role its type names (Step 7). */
 export interface DispatchedAgent {
@@ -277,6 +277,8 @@ declare module 'claude-code' {
       unlocks: Unlock[]
       /** The app `/godmode try` runs, until `/godmode try stop`, the next try or the session's end; null when none. */
       tryRun: TryRun | null
+      /** The person's yes, this session, to godmode writing documentation outside the code (D84); asked before the first write when they are careful. */
+      docsWritesAllowed: boolean
       /** The summary shown with godmode's questions right now (D81); null when none. */
       askBlock: SummaryBlock | null
       /** godmode's own question whose dialog is open; null when none. */

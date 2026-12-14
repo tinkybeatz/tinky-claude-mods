@@ -43,6 +43,7 @@ setup removes the line that holds it rather than leaving it blank or writing "n/
 | `{{conventionsDir}}` | Folder of the conventions files | `docs/conventions` |
 | `{{decisionsLog}}` | Path of the decisions log | `docs/decisions.md` |
 | `{{adrDir}}` | Folder of the architecture decision records | `docs/adr` |
+| `{{docsPlaces}}` | Where the documentation lives in the repo, as the setup found it | `docs/, README.md` |
 | `{{knowledgeFile}}` | Path of the knowledge file | `docs/knowledge.md` |
 | `{{attributionPolicy}}` | The project's attribution choice, as one sentence | Commit messages and PR texts carry no AI attribution. |
 | `{{languageNotes}}` | A pointer to each stack's `coding.md` preset as written into the project, or its text inline | See `docs/conventions/python/coding.md`. |

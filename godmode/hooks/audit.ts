@@ -3,6 +3,8 @@ import type { EngineInterface } from 'claude-code'
 import { topicOf } from './answers'
 import type { AnswerRepair } from './answers'
 import { pendingUpdates } from './change-setup'
+import { docsSettingsOf } from './docs'
+import { pageRuleChecks } from './docs-pages'
 import { jiraRuleChecks } from './jira'
 import type { RuleCheck } from './learned'
 import { COMMAND_KEYS, commandKey, scanProject } from './scan'
@@ -120,9 +122,16 @@ export async function auditNote($: EngineInterface, project: Project, found: Fou
   }
   // The rules godmode learned about the tracker's tools (D83): each read is made again, and learned again when it no longer matches.
   const checks = answers.tracker === 'jira' ? await jiraRuleChecks($, answers, project).catch(() => []) : []
-  const learned = typeof checks === 'string' ? [] : checks
+  // The same for the page tool of the documentation kept outside the code (D84).
+  const docs = docsSettingsOf(answers)
+  const pages = docs.outside === undefined ? [] : await pageRuleChecks($, docs.outside, project).catch(() => [])
+  const learned = [...(typeof checks === 'string' ? [] : checks), ...pages]
   for (const check of learned.filter(candidate => candidate.state === 'stale')) {
-    issues.push({ what: `godmode's learned way to ${check.says} no longer works (${check.detail})`, fix: 'check the tracker\'s connector is attached (`/mcp`); godmode learns the rule again the next time it needs it' })
+    issues.push({ what: `godmode's learned way to ${check.says} no longer works (${check.detail})`, fix: 'check the tool\'s connector is attached (`/mcp`); godmode learns the rule again the next time it needs it' })
+  }
+  // The documenting rules the setup names must still be there for the documentation step to follow.
+  if (docs.isStepOn && docs.rules !== undefined && !(await $.fs.exists(docs.rules.startsWith('/') ? docs.rules : `${project.root}/${docs.rules}`).catch(() => false))) {
+    issues.push({ what: `the documenting rules ${docs.rules} are missing`, fix: 'read the repo again for them: setup_questionnaire with `change: ["docs"]`, then setup_finish, which writes godmode\'s own when the project states none' })
   }
   const folder = typeof answers.worktreeFolder === 'string' ? answers.worktreeFolder : undefined
   if (folder !== undefined) {

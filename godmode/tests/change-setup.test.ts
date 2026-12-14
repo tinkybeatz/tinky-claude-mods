@@ -527,3 +527,40 @@ test('the branches topic asks again, a typed pattern is saved, and setup_finish 
   expect(person.offered.Branches?.[0]).toBe('godmode/proj-123-short-description (current)')
   expect(sharedNote(world).answers.branchPattern).toBe('feature/{KEY}-{slug}')
 })
+
+// ---------------------------------------------------------------------------
+// The documentation step (D84)
+
+test('a 0.10.0 note is offered the documentation step: on a yes the repo is read for its docs, and godmode\'s own documenting rules are written where the project states none', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.11.0' })
+  world.templates.set('optional/docs-style.md', '# Documenting rules\n\n- In the repo: {{docsPlaces}}\n')
+  world.files.set(`${REPO}/README.md`, '# App\n')
+  await setUpProject(world, { sharedAnswers: { tracker: 'none', qaMode: 'none', who: 'alone', finalReview: 'godmode', branchPattern: '{KEY}-{slug}' }, personalAnswers: { care: 'careful' } }, '0.10.0')
+  const person = mount(on, world)
+
+  await godmode($, 'setup')
+  resultOf(await call($, 'setup_questionnaire', { change: ['update'] }))
+  resultOf(await call($, 'setup_finish'))
+
+  expect(person.asked).toEqual(['Update', 'Docs check', 'Docs outside', 'Save setup'])
+  expect(sharedNote(world).answers).toMatchObject({ docsCheck: true, docsOutside: 'none', docsPlaces: 'README.md', docsRules: 'docs/conventions/docs-style.md' })
+  expect(world.files.get(`${REPO}/docs/conventions/docs-style.md`)).toBe('# Documenting rules\n\n- In the repo: README.md\n')
+})
+
+test('the docs topic turned off leaves no step and writes no rules; the saved setup is asked nothing else', async ($, on) => {
+  const world = makeWorld({ pluginVersion: '0.11.0' })
+  world.templates.set('optional/docs-style.md', '# Documenting rules\n')
+  await setUpProject(world, { sharedAnswers: { tracker: 'none', qaMode: 'none', docsCheck: true, docsOutside: 'none', docsRules: 'docs/STYLE.md' } }, '0.11.0')
+  world.files.set(`${REPO}/docs/STYLE.md`, '# Style\n')
+  const person = mount(on, world, { 'Docs check': 'Off' })
+
+  await godmode($, 'setup')
+  resultOf(await call($, 'setup_questionnaire', { change: ['docs'] }))
+  resultOf(await call($, 'setup_finish'))
+
+  expect(person.asked).toEqual(['Docs check', 'Docs outside', 'Save setup'])
+  expect(person.offered['Docs check']).toEqual(['On (current)', 'Off'])
+  expect(sharedNote(world).answers).toMatchObject({ docsCheck: false, docsRules: 'docs/STYLE.md' })
+  expect(world.files.has(`${REPO}/docs/conventions/docs-style.md`)).toBe(false)
+})
+

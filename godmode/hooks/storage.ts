@@ -32,7 +32,7 @@ export const SHARED_NOTE = 'shared.json'
 export const PERSONAL_NOTE = 'personal.json'
 
 /** The roles godmode dispatches (D33). The PM is the main thread, on the session's model (D39). */
-export type AgentRole = 'dev' | 'reviewer' | 'setup' | 'researcher' | 'qa'
+export type AgentRole = 'dev' | 'reviewer' | 'setup' | 'researcher' | 'qa' | 'docs'
 
 export type ModelTier = 'haiku' | 'sonnet' | 'opus' | 'fable'
 
@@ -100,8 +100,8 @@ export type NoteLookup =
 
 /**
  * Each role's floor (D39, D74), by the weight of its work: the researcher reads and fetches
- * (Haiku), dev and QA build and run the change (Sonnet), the reviewer and setup judge
- * (Opus). The PM's main loop runs on Fable, above them all.
+ * (Haiku), dev, QA and docs build, run and describe the change (Sonnet), the reviewer and
+ * setup judge (Opus). The PM's main loop runs on Fable, above them all.
  */
 export const DEFAULT_MODELS: Readonly<Record<AgentRole, ModelTier>> = {
   dev: 'sonnet',
@@ -109,6 +109,7 @@ export const DEFAULT_MODELS: Readonly<Record<AgentRole, ModelTier>> = {
   setup: 'opus',
   researcher: 'haiku',
   qa: 'sonnet',
+  docs: 'sonnet',
 }
 
 export const MODEL_RANK: Readonly<Record<ModelTier, number>> = { haiku: 0, sonnet: 1, opus: 2, fable: 3 }

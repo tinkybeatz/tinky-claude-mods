@@ -1,5 +1,7 @@
 import type { ScanFacts } from '../types'
 import { branchPatternOfAnswers, exampleBranchOf } from './branch-pattern'
+import { docsSettingsOf, docsWords, outsideWords, OWN_DOC_RULES_FILE } from './docs'
+import type { DocsFacts } from './docs'
 import type { Answer } from './storage'
 
 /*
@@ -176,6 +178,8 @@ export type LiveFacts = {
   standing?: StandingRules
   /** The branch pattern the project's commit hooks, docs or recent branches set (D80), and which of them. */
   branchPattern?: { pattern: string; source: BranchSource }
+  /** Where the documentation lives in the repo and the documenting rules it states (D84). */
+  docs?: DocsFacts
 }
 
 /** Where a found branch pattern came from (D80). */
@@ -265,6 +269,12 @@ export const prefill = (facts: ScanFacts, live: LiveFacts, given: Readonly<Recor
   // Branch names (D80): the project's own pattern when its hooks, docs or branches show one; asked when git holds none.
   if (live.branchPattern !== undefined) set('branchPattern', live.branchPattern.pattern, live.branchPattern.source)
   else if (facts.git.hasGit) ask('branchPattern')
+  // Documentation (D84): the step is on; where the docs live and their rules are read from the repo, never asked.
+  set('docsCheck', true, 'default')
+  if (live.docs !== undefined && live.docs.places.length > 0) set('docsPlaces', live.docs.places.join(', '), 'scan')
+  if (live.docs?.rules !== undefined) set('docsRules', live.docs.rules, 'scan')
+  // What lives outside the code no scan can tell: asked, and answered in any words.
+  ask('docsOutside')
   return { values, sources, open }
 }
 
@@ -401,6 +411,7 @@ export const summaryLines = (facts: ScanFacts, answers: Readonly<Record<string, 
     { area: '', text: auto, source: sourceOf(sources, ['autoMerge']) },
     { area: 'QA', text: qaText(answers), source: sourceOf(sources, ['qaMode', 'qaAgent']) },
     { area: 'Tickets', text: ticketsText(answers, files), source: sourceOf(sources, ['tracker']) },
+    { area: 'Docs', text: docsWords(answers, files.conventionsDir), source: sourceOf(sources, ['docsPlaces', 'docsRules', 'docsOutside'], 'scan') },
     { area: 'Risky', text: `${RISKY_WORDS} → ${risky}`, source: sourceOf(sources, ['care']) },
     { area: 'Attribution', text: answers.attribution === undefined ? 'asked next' : isTrue(answers.attribution) ? 'commits and PRs may name the AI' : 'no AI attribution', source: sourceOf(sources, ['attribution']) },
     { area: 'Commits', text: commitWritesWords(answers.commitWrites), source: sourceOf(sources, ['commitWrites'], 'default') },
@@ -419,6 +430,21 @@ export const summaryText = (lines: readonly SummaryLine[]) => lines.map(line => 
 
 // ---------------------------------------------------------------------------
 // The plain-language rules file
+
+/** The documentation section of the rules file (D84). */
+const docsRulesLines = (answers: Readonly<Record<string, Answer>>, conventionsDir: string) => {
+  const docs = docsSettingsOf(answers)
+  return [
+    `- In the repo: ${docs.places.length === 0 ? 'no documentation found yet' : docs.places.join(', ')}.`,
+    `- Documentation is written by the rules in ${docs.rules ?? `${conventionsDir}/${OWN_DOC_RULES_FILE}`}.`,
+    docs.isStepOn
+      ? '- After godmode\'s review passes and before the merge, the reviewer checks which documentation the change made out of date, and the dev agent updates it in the same PR.'
+      : '- godmode does not check the documentation on its PRs.',
+    docs.outside === undefined
+      ? '- No documentation outside the code is kept up to date by godmode.'
+      : `- Outside the code: ${outsideWords(docs.outside)}. godmode writes there by itself after each merge; it never deletes a page.`,
+  ]
+}
 
 /** The person's own section of an existing rules file, kept as they wrote it; undefined when there is none. */
 export const ownRulesIn = (text: string | undefined) => {
@@ -473,6 +499,10 @@ export const projectRulesText = (answers: Readonly<Record<string, Answer>>, file
     '',
     `- ${tracker === 'jira' ? `Jira, project ${textOf(answers.jiraProject) ?? '(not set)'}.` : tracker === 'other' ? `${textOf(answers.trackerName) ?? 'Another tracker'}, mirrored by hand.` : 'Markdown tickets kept by godmode.'}`,
     ...(files.ticketRules === undefined ? [] : [files.ticketRules === 'none' ? '- Tickets are filed with no fixed rules; godmode asks where a ticket goes when it is not clear.' : `- How tickets are filed: ${files.ticketRules}.`]),
+    '',
+    '## Documentation',
+    '',
+    ...docsRulesLines(answers, files.conventionsDir),
     '',
     '## Git and PRs',
     '',

@@ -1048,3 +1048,49 @@ D69)" notes above mark where D69-D73 change earlier decisions.
     the scan's stack and command detection (package-manager files it knows by name), the
     commit-hook and branch-name detection, the QA signals' reads, and the ticket-rules
     scan's custom-field handling.
+
+- **D84. A documentation check ends every implementation loop — decided by Gael
+  2026-12-14.** Built in 0.11.0 as Step 13c.
+  - **When.** After the review passes and before the merge, godmode checks which
+    documentation the change makes out of date.
+  - **It writes the updates.** A dev agent adds the documentation updates to the same PR;
+    the step does not only report.
+  - **Documenting rules, like every other area (D78, D83).** godmode looks for the
+    project's documenting rules and follows them. When it finds none, it sets its own and
+    follows those. It finds where the documentation lives by itself and asks only when it
+    cannot.
+  - **Documentation outside the code.** Some documentation lives in a page tool such as
+    Confluence, and some of it is not technical (implementation notes). Setup asks whether
+    the project has any and wants it kept up to date, and in which tool. It is not part of
+    the PR, so godmode adds the updates to that tool by itself.
+  - **Build details, decided while building (not Gael's own words).**
+    - **Who checks.** The reviewer makes the check with each review and records it with
+      `docs_check`: it has just read the whole change, so no extra agent runs when nothing
+      needs an update. Where a project has no review, the dev agent records its own.
+    - **At a commit.** A check counts only at the commit it was made at, like a verdict.
+      The documentation update is a new commit, so it gets one more review pass and one
+      more check, and a `stale` check counts as a fix round on the ticket's one counter.
+    - **The person's word.** Ready and merge wait for the step as they wait for godmode's
+      own review; the person's "ready as it is" or "merge" still goes through, and godmode
+      says what was missing (D78).
+    - **Old setups.** A note from before the step has it off until `/godmode setup`
+      answers it, so an update never adds a wait to a project's merges unasked. `update`
+      offers it once, and `/godmode setup` has a `docs` topic.
+    - **Own rules.** Where the project states no documenting rules, `setup_finish` writes
+      godmode's own into the conventions folder (`docs-style.md`) and the note names it.
+    - **Outside the code, after the merge.** The pages are written once the PR has merged,
+      so they describe merged work; godmode refuses a write for a PR that has not.
+    - **Update or add, never delete.** godmode updates the pages it finds relevant, inside
+      the space setup named, or adds a page under the parent from setup. With no parent
+      named it only updates.
+    - **Logged.** Each write is one line in the transcript, with the page's link.
+    - **Asking.** A page someone else made is edited without asking, because the person
+      opted in at setup; under "careful" godmode still asks before the first write of a
+      session.
+    - **Never blocking.** A write that fails blocks nothing: it is reported in one line,
+      and tried again when the person asks.
+    - **Through godmode only.** A `godmode:docs` agent composes the pages; it reaches the
+      page tool only through godmode's tools, which use the rules godmode learned of it
+      (D83). Confluence has shipped hints; any other page tool is learned from its own
+      tools.
+

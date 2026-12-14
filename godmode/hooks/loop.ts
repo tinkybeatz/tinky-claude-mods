@@ -29,6 +29,7 @@ import {
 } from './rules'
 import type { AskAction, LoopSettings, Risky, ShellStep } from './rules'
 import { approversOf } from './code-review'
+import { docsBrief, docsMissing, docsRoundKey, outsideNextLine, readDocsChecks, readOutsideDocs, staleLine, writeOutsideDoc } from './docs'
 import { jiraOwnership, jiraStatusOf } from './jira'
 import { checkMergeConditions, heldLine, missingLine, readPrView, ticketKeyIn } from './merge-check'
 import type { ConditionCheck, PrView } from './merge-check'
@@ -251,7 +252,7 @@ export async function serveReviewVerdict($: EngineInterface, cache: LoopCache, e
   await $.store.set(verdictsKey(context.project), { ...(await readVerdicts($, context.project)), [pr]: record })
   const then =
     verdict === 'clean'
-      ? await afterCleanReview($, context, pr)
+      ? await afterCleanReview($, context, pr, headCommit)
       : ` The PR stays a draft until a fix round and a clean review.${verdict === 'change-request' ? await changeRequestLine($, context, pr, headCommit) : ''}`
   return { result: `Recorded ${verdict} for PR #${pr} at ${short(headCommit)}.${then}` }
 }
@@ -260,7 +261,7 @@ export async function serveReviewVerdict($: EngineInterface, cache: LoopCache, e
 // QA modes (D69, D71)
 
 /** Every ticket whose PR (or branch) is `pr`, since one PR can carry several, or why the tickets could not be read. */
-async function ticketsOfPr($: EngineInterface, context: LoopContext, pr: string): Promise<{ tickets: TicketHeader[] } | { error: string }> {
+export async function ticketsOfPr($: EngineInterface, context: LoopContext, pr: string): Promise<{ tickets: TicketHeader[] } | { error: string }> {
   try {
     const tickets = await openTicketsOf($, trackerOf(context.note.shared.answers), context.note.dir)
     return { tickets: tickets.filter(ticket => (ticket.pr !== undefined && prRefOf(ticket.pr) === pr) || ticket.branch === pr) }
@@ -293,11 +294,26 @@ const conditionsNext = (settings: LoopSettings, pr: string) => {
 }
 
 /**
- * What follows a clean review of godmode's own PR (D78): godmode's QA agent first where it
- * tries godmode's visible changes, then the PR is marked ready, and the project's merge
- * conditions take over. Where people test the PR, its visible changes move to qa for them.
+ * What follows a clean review (D84): the documentation step first, where it is on and not done
+ * at this commit; then what follows it.
  */
-async function afterCleanReview($: EngineInterface, context: LoopContext, pr: string) {
+async function afterCleanReview($: EngineInterface, context: LoopContext, pr: string, head: string) {
+  if (!context.settings.docs.isStepOn) return nextAfterReview($, context, pr)
+  const record = (await readDocsChecks($, context.project))[pr]
+  if (docsMissing(record, pr, head) === undefined) return nextAfterReview($, context, pr)
+  if (record?.commit === head && record.result === 'stale') {
+    return ` The documentation is out of date at this commit (${staleLine(record.stale ?? []) || 'see the check'}): the PM sends that to the dev agent, who updates it in this PR; then review the new commit. The PR stays a draft until then.`
+  }
+  return ` Now the documentation step, yours too: compare the change with the project's documentation and record what you find with docs_check (pr: ${pr}), \`current\` when no document needs an update, \`stale\` with each document and why. The PR is marked ready only once the documentation is current at this commit.`
+}
+
+/**
+ * What follows a clean review and a current documentation check of godmode's own PR (D78):
+ * godmode's QA agent first where it tries godmode's visible changes, then the PR is marked
+ * ready, and the project's merge conditions take over. Where people test the PR, its visible
+ * changes move to qa for them.
+ */
+export async function nextAfterReview($: EngineInterface, context: LoopContext, pr: string) {
   const { settings } = context
   const found = await ticketsOfPr($, context, pr)
   const tickets = 'error' in found ? [] : found.tickets
@@ -345,7 +361,7 @@ async function afterStagingMerge($: EngineInterface, context: LoopContext, pr: s
 }
 
 /** A PR's head commit, or why it could not be read. */
-async function headOf($: EngineInterface, context: LoopContext, pr: string): Promise<{ head: string } | { error: string }> {
+export async function headOf($: EngineInterface, context: LoopContext, pr: string): Promise<{ head: string } | { error: string }> {
   const choice = await hostOf($, context)
   if ('error' in choice) return { error: `godmode could not reach the git host to read PR #${pr}'s head commit: ${choice.error}` }
   try {
@@ -618,11 +634,24 @@ async function changeRequestOf($: EngineInterface, project: Project, ticket: Pic
  * The round is counted when the dev agent is dispatched for it.
  */
 async function changeRequestLine($: EngineInterface, context: LoopContext, pr: string, headCommit: string) {
+  return roundLinesOfPr($, context, pr, `${pr}@${headCommit}`)
+}
+
+/** The fix round a result counted as `key` starts, for each ticket the PR carries. */
+export async function roundLinesOfPr($: EngineInterface, context: LoopContext, pr: string, key: string) {
   const found = await ticketsOfPr($, context, pr)
   if ('error' in found || found.tickets.length === 0) return ''
   const lines: string[] = []
-  for (const ticket of found.tickets) lines.push(await roundLine($, context, ticket.id, `${pr}@${headCommit}`))
+  for (const ticket of found.tickets) lines.push(await roundLine($, context, ticket.id, key))
   return lines.join('')
+}
+
+/** A ticket's documentation check, as the key that counts it, when it found documentation out of date (D84). */
+async function docsStaleOf($: EngineInterface, project: Project, ticket: Pick<TicketHeader, 'pr'>) {
+  const pr = ticket.pr === undefined ? undefined : prRefOf(ticket.pr)
+  if (pr === undefined) return undefined
+  const record = (await readDocsChecks($, project))[pr]
+  return record?.result === 'stale' ? docsRoundKey(pr, record) : undefined
 }
 
 /** The round a result counted as `key` starts on a ticket, before the dispatch that counts it. */
@@ -648,7 +677,7 @@ const BY_MESSAGE: FixRoundStart = { stopped: 'the message did not reach the dev 
  */
 async function fixRoundRefusal($: EngineInterface, context: LoopContext, ticket: TicketHeader, start: FixRoundStart = BY_DISPATCH) {
   const { settings, project } = context
-  const keys = [await changeRequestOf($, project, ticket), await botQaFailOf($, project, ticket.id)].filter((key): key is string => key !== undefined)
+  const keys = [await changeRequestOf($, project, ticket), await botQaFailOf($, project, ticket.id), settings.docs.isStepOn ? await docsStaleOf($, project, ticket) : undefined].filter((key): key is string => key !== undefined)
   const isQaFail = ticket.qaResult?.result === 'failed' && settings.qaMode !== 'human-staging'
   if (keys.length === 0 && !isQaFail) return undefined
   const entry = await readFixRounds($, project, ticket.id)
@@ -693,6 +722,26 @@ async function messageFixRoundRefusal($: EngineInterface, context: LoopContext, 
   const ticket = tickets.find(header => header.id.toUpperCase() === id)
   if (ticket === undefined || ticket.status === 'done') return undefined
   return fixRoundRefusal($, context, ticket, BY_MESSAGE)
+}
+
+/**
+ * The documentation kept outside the code (D84), once godmode's own PR merged: noted as
+ * waiting, and the PM is told to have it written. A PR godmode did not make has none. Nothing
+ * here can fail the merge, which already ran.
+ */
+async function afterMergeDocs($: EngineInterface, context: LoopContext, pr: string): Promise<string[]> {
+  const { outside } = context.settings.docs
+  if (outside === undefined) return []
+  try {
+    const found = await ticketsOfPr($, context, pr)
+    const tickets = 'error' in found ? [] : found.tickets.map(ticket => ticket.id)
+    const isOwn = tickets.length > 0 || (await readVerdicts($, context.project))[pr] !== undefined
+    if (!isOwn || (await readOutsideDocs($, context.project))[pr] !== undefined) return []
+    await writeOutsideDoc($, context.project, { pr, tickets, at: new Date(await $.clock.now()).toISOString(), state: 'waiting', pages: [] })
+    return [outsideNextLine(outside, pr, tickets)]
+  } catch {
+    return []
+  }
 }
 
 /** A merged PR ends its tickets' fix rounds: a fail after it is a new ticket (D72). */
@@ -893,6 +942,11 @@ async function ownLoopState($: EngineInterface, context: LoopContext, pr: string
     if (record === undefined) missing.push(`godmode's review has no verdict on PR #${pr}: dispatch a godmode:reviewer on it`)
     else if (record.headCommit !== head) missing.push(`godmode's last verdict (${record.verdict}) was at ${short(record.headCommit)} and PR #${pr} is now at ${short(head)}: dispatch a godmode:reviewer on the new commit`)
     else if (record.verdict !== 'clean') missing.push(`godmode's review at ${short(head)} is ${record.verdict}: send the findings to the dev agent for a fix round, then review again`)
+  }
+  // The documentation step (D84), after the review and before anything else: checked at this commit, nothing out of date.
+  if (settings.docs.isStepOn) {
+    const docs = docsMissing((await readDocsChecks($, context.project))[pr], pr, head)
+    if (docs !== undefined) missing.push(docs)
   }
   const isAgentFirst = settings.qaMode === 'bot' || (isHumanQaMode(settings.qaMode) && settings.isQaBotFirst)
   if (isAgentFirst) {
@@ -1448,6 +1502,8 @@ export async function afterToolCall(
     }
   }
   if (context !== undefined) {
+    // The outside documentation of a merged PR is noted before its tickets' records go (D84).
+    for (const pr of decision.merges) extra.push(...(await afterMergeDocs($, context, pr)))
     for (const pr of decision.merges) await clearFixRoundsOfPr($, context, pr)
   }
   extra.push(...decision.notes)
@@ -1546,7 +1602,16 @@ export const conventionsBrief = (context: Pick<LoopContext, 'project' | 'note'>)
 }
 
 /** What godmode adds to a dev agent's brief: its ticket, worktree, and the files other PRs hold (D38, D47). */
-export const devBrief = (ticket: { id: string; title: string }, worktree: string, branch: string, held: readonly PullRequest[] | undefined, unlisted?: string, writes?: LoopSettings['commitWrites']) => {
+export const devBrief = (
+  ticket: { id: string; title: string },
+  worktree: string,
+  branch: string,
+  held: readonly PullRequest[] | undefined,
+  unlisted?: string,
+  writes?: LoopSettings['commitWrites'],
+  /** No reviewer checks the documentation here, so the dev agent records the check itself (D84). */
+  recordsDocs = false,
+) => {
   const lines = [
     '---',
     'From godmode (added to this brief by the mod):',
@@ -1569,6 +1634,9 @@ export const devBrief = (ticket: { id: string; title: string }, worktree: string
   )
   const authorised = commitWritesLine(writes)
   if (authorised !== undefined) lines.push(`- ${authorised}`)
+  if (recordsDocs) {
+    lines.push('- No reviewer checks the documentation in this project: update every document your change makes wrong in the same PR, then record it with docs_check (the PR\'s number, result: current) once the PR is open.')
+  }
   return lines.join('\n')
 }
 
@@ -1623,10 +1691,12 @@ async function planDevSpawn($: EngineInterface, cache: LoopCache, context: LoopC
     )
   }
   const conventions = conventionsBrief(context)
+  const docs = docsBrief(settings.docs, project.root)
+  const recordsDocs = settings.docs.isStepOn && !settings.isMergeGateOn
   return {
     input: {
       ...e,
-      prompt: [e.prompt, devBrief(ticket, worktree, branch, held, unlisted, settings.commitWrites), conventions].filter(part => part !== undefined).join('\n\n'),
+      prompt: [e.prompt, devBrief(ticket, worktree, branch, held, unlisted, settings.commitWrites, recordsDocs), conventions, docs].filter(part => part !== undefined).join('\n\n'),
       cwd: worktree,
     },
     record: { role: 'dev', ticket: ticket.id, worktree, branch, name: e.name },
@@ -1694,8 +1764,8 @@ async function planRole($: EngineInterface, cache: LoopCache, context: LoopConte
   const input = model === e.model ? e : { ...e, model }
   if (context === undefined || role === 'setup' || (await read($, mode)) !== 'coding') return { input, record: { role } }
   if (role !== 'dev') {
-    const conventions = conventionsBrief(context)
-    return { input: conventions === undefined ? input : { ...input, prompt: `${input.prompt}\n\n${conventions}` }, record: { role } }
+    const briefs = [conventionsBrief(context), docsBrief(context.settings.docs, context.project.root)].filter(part => part !== undefined)
+    return { input: briefs.length === 0 ? input : { ...input, prompt: [input.prompt, ...briefs].join('\n\n') }, record: { role } }
   }
   return planDevSpawn($, cache, context, input)
 }

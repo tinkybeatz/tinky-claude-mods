@@ -1,4 +1,6 @@
 import type { ReviewRule } from './code-review'
+import { docsSettingsOf } from './docs'
+import type { DocsSettings } from './docs'
 import { branchPatternOfAnswers } from './branch-pattern'
 import { prNumberOf } from './host'
 import { autoMergeOf, careOf, COMMIT_WRITES, finalReviewOf, mergeConditionsOf } from './project-rules'
@@ -176,6 +178,8 @@ export type LoopSettings = {
   baseBranch?: string
   /** A new ticket branch's name, as a pattern of `{KEY}`, `{key}` and `{slug}` (D80). */
   branchPattern: string
+  /** The documentation step (D84): whether it runs, where the documentation lives and the rules it follows. */
+  docs: DocsSettings
 }
 
 /** The answers' names for each setting, for messages that say how to change one. */
@@ -255,6 +259,7 @@ export const settingsOf = (answers: Readonly<Record<string, Answer>>): LoopSetti
     worktreeFolder: textOf(answers[SETTING.worktreeFolder]),
     baseBranch: textOf(answers[SETTING.baseBranch]),
     branchPattern: branchPatternOfAnswers(answers),
+    docs: docsSettingsOf(answers),
   }
 }
 
@@ -731,7 +736,7 @@ export const mainThreadVerdict = (
 // ---------------------------------------------------------------------------
 // Roles, models and paths
 
-export const ROLES: readonly AgentRole[] = ['dev', 'reviewer', 'setup', 'researcher', 'qa']
+export const ROLES: readonly AgentRole[] = ['dev', 'reviewer', 'setup', 'researcher', 'qa', 'docs']
 
 /** The godmode role of an agent type: `godmode:dev` or a bare `dev`; undefined for any other. */
 export const roleOf = (subagentType: string): AgentRole | undefined => {

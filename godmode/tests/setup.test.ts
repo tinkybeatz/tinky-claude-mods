@@ -12,6 +12,7 @@ import { projectOf } from '../hooks/storage'
 import { settingsOf } from '../hooks/rules'
 import { trackerOf } from '../hooks/tickets'
 import { makeJira, mountJira, SERVER } from './jira-world'
+import { makePages, mountPages, pageToolsCalled } from './pages-world'
 import { FIRST_COMMIT, HOME, makeWorld, mountWorld, REPO, worldEngine } from './world'
 import type { World } from './world'
 
@@ -394,7 +395,7 @@ test('setup, no conventions: the preset is written, the note lands, and the next
   const answers = resultOf(await tool($, 'setup_questionnaire'))
   // A web app with its commands found and GitHub signed in: no gap to ask about. Alone, nobody else
   // approves or tests, and the runnable UI turns godmode's own QA agent on (D78). The history is empty, so attribution is asked.
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(answers).toContain('- qaMode: "bot"')
   // The summary shows each value and where it came from, one line per log call.
   expect(setup.logs).toContain('Merging      no conditions: a PR may merge as it is   (alone, scan)')
@@ -433,6 +434,9 @@ test('setup, no conventions: the preset is written, the note lands, and the next
     branchPattern: '{KEY}-{slug}',
     mergeConditions: 'none',
     qaMode: 'bot',
+    // The documentation step is on in every new setup, and the person keeps none outside the code (D84).
+    docsCheck: true,
+    docsOutside: 'none',
   })
   expect(personalNote(setup.world).answers).toEqual({ care: 'careful', autoMerge: false, attribution: false })
   expect(shared.conventions.map(file => file.path)).toEqual([
@@ -561,7 +565,7 @@ test('setup asks only the gaps, never reference repos, and skips what the person
     }),
   )
   // The tracker and storage were given, so neither is asked.
-  expect(setup.asked).toEqual(['Who', 'Care', 'Tests', 'e2eCommand', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Tests', 'e2eCommand', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(answers).toContain('- qaMode: "none"')
   expect(answers).toContain('- testCommand: "pytest -q"')
   expect(answers).toContain('- tracker: "none"')
@@ -606,7 +610,7 @@ test('setup, people test the PR: where, the bot pass, the board\'s statuses and 
 
   const done = await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'QA approvers', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'QA approvers', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   const answers = sharedNote(setup.world).answers
   // People testing the PR is a merge condition; the runnable UI has godmode's QA agent try its own changes first.
   expect(answers).toMatchObject({
@@ -632,7 +636,7 @@ test('setup, people test on staging: no PR signal and, with markdown tickets, no
 
   const done = await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   const answers = sharedNote(setup.world).answers
   // The runnable UI has godmode's QA agent try its own changes first (D71, D78); testing on staging is no merge condition.
   expect(answers).toMatchObject({ tracker: 'none', qaMode: 'human-staging', qaBotFirst: true, mergeConditions: 'none' })
@@ -642,11 +646,11 @@ test('setup, people test on staging: no PR signal and, with markdown tickets, no
 })
 
 test('setup, "Change something" on the summary: the picked part is asked again, its current answers first, then the summary again (D78)', async ($, on) => {
-  const setup = mount(on, webApp(), { Setup: [CHANGE, 'Save'], Change: 'QA', QA: 'No one', 'QA agent': 'Off' })
+  const setup = mount(on, webApp(), { Setup: [CHANGE, 'Save'], Change: 'QA and docs', QA: 'No one', 'QA agent': 'Off' })
 
   const done = await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Setup', 'Change', 'QA', 'QA agent', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Docs outside', 'Setup', 'Change', 'QA', 'QA agent', 'Docs check', 'Docs outside', 'Setup'])
   expect(setup.offered['QA agent']).toEqual(['On (current)', 'Off'])
   expect(sharedNote(setup.world).answers.qaMode).toBe('none')
   expect(done).toContain('\nQA mode: none (')
@@ -681,7 +685,7 @@ test('answers the person gave the PM, the board\'s QA flow included, are passed 
     }),
   )
 
-  expect(setup.asked).toEqual(['Care', 'Storage', 'Code review', 'Approvals', 'Reviewers', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Care', 'Storage', 'Code review', 'Approvals', 'Reviewers', 'Branches', 'Docs outside', 'Setup'])
   expect(setup.offered['Code review']?.[0]).toBe('A person approves (suggested)')
   expect(answers).toContain('- qaWaitStatus: "In QA"')
   expect(answers).toContain('- qaSignals: "ticket-status"')
@@ -699,7 +703,7 @@ test('setup changed to another QA branch keeps none of the earlier branch\'s ans
     'QA pass': 'Ready to ship',
     'QA approvers': 'acme/qa',
     Setup: [CHANGE, 'Save'],
-    Change: 'QA',
+    Change: 'QA and docs',
   })
 
   await setUp($)
@@ -767,7 +771,7 @@ test('setup with Jira: the one server is used unasked, the site read, the projec
 
   await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira mapping', 'Code review', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira mapping', 'Code review', 'QA', 'QA waiting', 'QA signals', 'QA pass', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(setup.offered['Jira project']).toEqual(['App (APP)', 'Ops (OPS)'])
   expect(setup.offered['QA waiting']).toEqual(['In QA', 'To Do', 'In Progress', 'Code Review'])
   expect(setup.offered['QA pass']).toEqual(['QA passed', 'Done', 'To Do', 'In Progress'])
@@ -795,7 +799,7 @@ test('setup with Jira and no Atlassian server connected asks nothing more and sa
 
   const answered = resultOf(await tool($, 'setup_questionnaire'))
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(answered).toContain('Note: No Atlassian (Jira) server is connected to this session, so godmode could not read the board.')
 })
 
@@ -884,7 +888,7 @@ test('messy Jira answers: the wrapped site list picks its one site, a project li
   // No "Jira site" question: the "Atlassian MCP" server's one site was read from its wrapped list.
   expect(setup.asked).toEqual([
     'Who', 'Care', 'Storage', 'Tracker', 'Jira project', 'Jira project', 'Jira mapping', 'Code review',
-    'QA', 'QA waiting', 'QA waiting', 'QA signals', 'QA pass', 'QA approvers', 'QA approvers', 'Attribution', 'Branches', 'Setup',
+    'QA', 'QA waiting', 'QA waiting', 'QA signals', 'QA pass', 'QA approvers', 'QA approvers', 'Attribution', 'Branches', 'Docs outside', 'Setup',
   ])
   expect(setup.texts[5]).toContain('That answer could not be used: Jira has no project "NOPE"')
   expect(setup.texts[10]).toContain('That answer could not be used: "Waiting for QA" is not a status on')
@@ -1059,7 +1063,7 @@ const pathOf = async ($: Engine, on: On, who: 'Alone' | 'With others', care: 'Ca
 
 test('setup path, alone and careful: nobody else approves or tests, nothing merges on its own, risky actions ask first', async ($, on) => {
   const { setup, shared, personal } = await pathOf($, on, 'Alone', 'Careful: ask me first')
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(shared).toMatchObject({ who: 'alone', finalReview: 'godmode', mergeConditions: 'none' })
   expect(personal).toMatchObject({ care: 'careful', autoMerge: false })
   expect(setup.logs).toContain('             you say "merge"; nothing merges on its own   (careful)')
@@ -1068,7 +1072,7 @@ test('setup path, alone and careful: nobody else approves or tests, nothing merg
 
 test('setup path, alone and not careful: godmode merges once the conditions hold and just acts', async ($, on) => {
   const { setup, shared, personal } = await pathOf($, on, 'Alone', 'Not careful: just do it')
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(shared).toMatchObject({ who: 'alone', mergeConditions: 'none' })
   expect(personal).toMatchObject({ care: 'not-careful', autoMerge: true })
   expect(setup.logs).toContain('             godmode merges once these hold   (not careful)')
@@ -1077,7 +1081,7 @@ test('setup path, alone and not careful: godmode merges once the conditions hold
 
 test('setup path, with others and careful: what protection cannot tell is asked, each with an answer that sets no rule', async ($, on) => {
   const { setup, shared, personal } = await pathOf($, on, 'With others', 'Careful: ask me first', 'godmode\'s reviewer')
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'QA', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(setup.offered['Code review']?.[0]).toBe('A person approves (suggested)')
   expect(setup.offered.QA?.[0]).toBe('No one')
   // "None" and "No one" leave no condition behind.
@@ -1089,7 +1093,7 @@ test('setup path, with others and careful: what protection cannot tell is asked,
 test('setup path, with others and not careful: the same questions, and godmode merges on its own once they hold', async ($, on) => {
   const setup = mount(on, webApp(), { Who: 'With others', Care: 'Not careful: just do it', Approvals: '1 approval', Reviewers: 'Anyone', QA: 'On the PR', 'QA signals': 'Only being told' })
   await setUp($)
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Approvals', 'Reviewers', 'QA', 'QA signals', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Approvals', 'Reviewers', 'QA', 'QA signals', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(sharedNote(setup.world).answers).toMatchObject({ who: 'others', finalReview: 'person', mergeConditions: 'approvals,qa', humanReviewCount: 1 })
   expect(personalNote(setup.world).answers).toMatchObject({ care: 'not-careful', autoMerge: true })
   const rules = setup.world.files.get(`${REPO}/docs/conventions/project-rules.md`) ?? ''
@@ -1103,7 +1107,7 @@ test('setup, a bare project with nothing detected: short, every question has a "
 
   await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Stack', 'Tests', 'Storage', 'Tracker', 'Attribution', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Stack', 'Tests', 'Storage', 'Tracker', 'Attribution', 'Branches', 'Docs outside', 'Setup'])
   expect(setup.offered.Tests).toContain('No tests yet')
   expect(setup.offered.Tracker).toContain('None (markdown)')
   const shared = sharedNote(world).answers
@@ -1122,7 +1126,7 @@ test('setup, a project where everything is detected: protection, CI and the hist
 
   await setUp($)
 
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Reviewers', 'QA', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Reviewers', 'QA', 'Branches', 'Docs outside', 'Setup'])
   expect(setup.offered['Code review']?.[0]).toBe('A person approves (suggested)')
   expect(setup.logs).toContain('Merging      needs 2 approvals from someone other than its author + green CI   (scan: protection, you)')
   expect(setup.logs.some(line => line.startsWith('Review       godmode\'s reviewer first, its findings posted on the PR; then 2 approvals'))).toBe(true)
@@ -1213,7 +1217,7 @@ test('answers the person confirmed with the PM, `confirmed` among them, save wit
   const setup = mount(on, webApp(), { Setup: null })
   await godmode($)
 
-  const answered = resultOf(await tool($, 'setup_questionnaire', { given: { who: 'alone', care: 'careful', storage: 'committed', tracker: 'none', finalReview: 'godmode\'s reviewer', attribution: false, branchPattern: '{KEY}-{slug}', confirmed: true } }))
+  const answered = resultOf(await tool($, 'setup_questionnaire', { given: { who: 'alone', care: 'careful', storage: 'committed', tracker: 'none', finalReview: 'godmode\'s reviewer', attribution: false, branchPattern: '{KEY}-{slug}', docsOutside: 'No', confirmed: true } }))
 
   expect(setup.asked).toEqual([])
   expect(answered).toContain('- who: "alone"')
@@ -1233,7 +1237,7 @@ test('the person\'s own rules are read before the summary: no attribution wins o
   const done = resultOf(await tool($, 'setup_finish'))
 
   expect(scan).toContain('"commitGate": "~/.claude/CLAUDE.md"')
-  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Commits', 'Branches', 'Setup'])
+  expect(setup.asked).toEqual(['Who', 'Care', 'Storage', 'Tracker', 'Code review', 'Commits', 'Branches', 'Docs outside', 'Setup'])
   expect(setup.texts[5]).toContain('Your own rules (~/.claude/CLAUDE.md) say no commits, pushes or PR writes without your explicit ask.')
   expect(setup.logs.some(line => line.startsWith('Attribution  no AI attribution   (your rules)'))).toBe(true)
   const personal = personalNote(world).answers
@@ -1250,3 +1254,104 @@ test('with no rule of the person\'s holding commits, setup asks nothing about th
   expect(setup.asked).not.toContain('Commits')
   expect(Object.keys(personalNote(setup.world).answers)).not.toContain('commitWrites')
 })
+
+// ---------------------------------------------------------------------------
+// Documentation (D84): found, never asked; godmode's own rules where the project states none
+
+/** A web app whose plugin ships godmode's own documenting rules. */
+const withDocsTemplate = (world: World) => {
+  world.templates.set('optional/docs-style.md', '# Documenting rules\n\nHow documentation in {{projectName}} is kept true.\n\n- In the repo: {{docsPlaces}}\n')
+  return world
+}
+
+const docsLine = (setup: Setup) => setup.logs.findLast(line => line.startsWith('Docs '))
+
+test('documentation: the docs and the documenting rules a project has are found, shown with their source and saved; nothing about them is asked', async ($, on) => {
+  const world = withDocsTemplate(webApp())
+  world.files.set(`${REPO}/README.md`, '# App\n')
+  world.files.set(`${REPO}/docs/guide.md`, '# Guide\n')
+  world.files.set(`${REPO}/docs/STYLE.md`, '# How we write docs\n')
+  const setup = mount(on, world)
+
+  await setUp($)
+
+  const answers = sharedNote(world).answers
+  expect(answers).toMatchObject({ docsCheck: true, docsPlaces: 'docs/, README.md', docsRules: 'docs/STYLE.md', docsOutside: 'none' })
+  expect(docsLine(setup)).toContain('in the repo: docs/, README.md · rules: docs/STYLE.md · checked on every PR after review, updated in the same PR · outside the code: none for godmode to keep')
+  // The project's own rules are the rules: godmode writes none beside them.
+  expect(world.files.has(`${REPO}/docs/conventions/docs-style.md`)).toBe(false)
+  expect(setup.asked.filter(header => header.startsWith('Docs'))).toEqual(['Docs outside'])
+  expect(world.files.get(`${REPO}/docs/conventions/project-rules.md`)).toContain('- Documentation is written by the rules in docs/STYLE.md.')
+})
+
+test('documentation: a project that states no documenting rules gets godmode\'s own, written into the conventions and followed', async ($, on) => {
+  const world = withDocsTemplate(webApp())
+  world.files.set(`${REPO}/README.md`, '# App\n')
+  mount(on, world)
+
+  await setUp($)
+
+  const shared = sharedNote(world)
+  expect(shared.answers.docsRules).toBe('docs/conventions/docs-style.md')
+  expect(shared.conventions.map(file => file.path)).toContain('docs/conventions/docs-style.md')
+  // Filled from the scan, with no placeholder left for anyone to fill.
+  expect(world.files.get(`${REPO}/docs/conventions/docs-style.md`)).toBe('# Documenting rules\n\nHow documentation in app is kept true.\n\n- In the repo: README.md\n')
+  expect(shared.answers).toMatchObject({ docsCheck: true, docsPlaces: 'README.md' })
+})
+
+test('outside documentation, a pasted link: godmode reads the page, shows what it found once, and saves the place', async ($, on) => {
+  const pages = makePages()
+  const setup = mount(on, withDocsTemplate(webApp()), { 'Docs outside': 'https://acme.atlassian.net/wiki/spaces/ENG/pages/100/Engineering+notes', 'Docs place': 'Keep it' }, beneath => mountPages(beneath, pages))
+
+  await setUp($)
+
+  expect(setup.asked.filter(header => header.startsWith('Docs'))).toEqual(['Docs outside', 'Docs place'])
+  expect(setup.texts.find(text => text.includes('godmode found your documentation'))).toContain(
+    'godmode found your documentation in Confluence: the page "Engineering notes" (https://acme.atlassian.net/wiki/spaces/ENG/pages/100) in the space ENG, from the link you gave.',
+  )
+  expect(sharedNote(setup.world).answers).toMatchObject({
+    docsOutside: 'on',
+    docsOutsideName: 'Confluence',
+    docsOutsideSite: 'acme.atlassian.net',
+    docsOutsideSpace: 'ENG',
+    docsOutsideParent: '100',
+    docsOutsideParentTitle: 'Engineering notes',
+  })
+  expect(Object.keys(sharedNote(setup.world).answers)).not.toContain('docsOutsideGiven')
+  expect(docsLine(setup)).toContain('outside the code: Confluence (space ENG), new pages under "Engineering notes", written after each merge')
+  // Setup only reads: no page is written while godmode looks for the place.
+  expect(pageToolsCalled(pages)).toEqual(['getConfluenceContent'])
+})
+
+test('outside documentation, named in a sentence: godmode searches for it, and never asks for a space key or a page id', async ($, on) => {
+  const pages = makePages()
+  const setup = mount(on, withDocsTemplate(webApp()), { 'Docs outside': 'yes, our Engineering notes', 'Docs place': 'Keep it' }, beneath => mountPages(beneath, pages))
+
+  await setUp($)
+
+  expect(setup.texts.find(text => text.includes('godmode found your documentation'))).toContain('from a search for "Engineering notes"')
+  expect(sharedNote(setup.world).answers).toMatchObject({ docsOutside: 'on', docsOutsideParent: '100', docsOutsideSpace: 'ENG' })
+  expect(setup.texts.join(' ')).not.toMatch(/space key|page id/i)
+  expect(pageToolsCalled(pages)).toEqual(['searchConfluence'])
+})
+
+test('outside documentation, "no" typed in the person\'s own words records none, and nothing more is asked', async ($, on) => {
+  const typedNo = mount(on, withDocsTemplate(webApp()), { 'Docs outside': 'nope' })
+
+  await setUp($)
+
+  expect(sharedNote(typedNo.world).answers.docsOutside).toBe('none')
+  expect(typedNo.asked.filter(header => header.startsWith('Docs'))).toEqual(['Docs outside'])
+})
+
+test('outside documentation with no page tool connected: the person is told why and asked again, and "No outside docs" leaves none', async ($, on) => {
+  const setup = mount(on, withDocsTemplate(webApp()), { 'Docs outside': 'https://acme.atlassian.net/wiki/spaces/ENG/pages/100', 'Docs place': 'No outside docs' })
+
+  const done = await setUp($)
+
+  expect(setup.asked.filter(header => header.startsWith('Docs'))).toEqual(['Docs outside', 'Docs place'])
+  expect(setup.texts.find(text => text.includes('could not find that documentation'))).toContain('no connected tool reads documentation pages; connect one with `/mcp`')
+  expect(sharedNote(setup.world).answers.docsOutside).toBe('none')
+  expect(done).toContain('setup is done')
+})
+

@@ -1,5 +1,6 @@
 import type { ScanFacts } from '../types'
 import { branchPatternOfAnswers } from './branch-pattern'
+import { DOCS_KEYS } from './docs'
 import { careOf, conditionIdsOf, conditionsAnswer, finalReviewIn, finalReviewOf, PROJECT_RULES_FILE, whoOf, workingAnswersOf } from './project-rules'
 import {
   AGENT_CAP,
@@ -10,6 +11,8 @@ import {
   CARE_QUESTION,
   CI_QUESTION,
   commitWritesQuestion,
+  DOCS_CHECK_QUESTION,
+  DOCS_OUTSIDE_QUESTION,
   FIX_ROUNDS,
   gapQuestions,
   hostQuestion,
@@ -69,6 +72,8 @@ const TOPICS = {
   // How godmode names a ticket's branch (D80); a note from before it holds a prefix, replaced by the pattern.
   branches: { keys: ['branchPattern', 'branchPrefix'], questions: () => [BRANCH_QUESTION] },
   qa: { keys: QA_KEYS, questions: facts => [peopleQaQuestion(facts), QA_AGENT_QUESTION] },
+  // The documentation step (D84): whether it runs, and the documentation kept outside the code; where the docs live in the repo is read again, never asked.
+  docs: { keys: DOCS_KEYS, questions: () => [DOCS_CHECK_QUESTION, DOCS_OUTSIDE_QUESTION] },
   indicator: { keys: ['indicator'], questions: () => [INDICATOR] },
   autoMerge: { keys: ['autoMerge'], questions: () => [AUTO_MERGE] },
   // Approving a PR is a risky action now (D78), so the old approval topic asks Care.
@@ -87,11 +92,11 @@ const TOPIC_ORDER = Object.keys(TOPICS) as ChangeTopic[]
 const isTopic = (name: string): name is ChangeTopic => TOPIC_ORDER.some(topic => topic === name)
 
 /** What `all` re-asks besides the scan's gaps: a full setup's own questions, storage aside. */
-const FULL_SETUP: readonly ChangeTopic[] = ['start', 'merging', 'autoMerge', 'tracker', 'branches', 'attribution', 'qa', 'indicator']
+const FULL_SETUP: readonly ChangeTopic[] = ['start', 'merging', 'autoMerge', 'tracker', 'branches', 'attribution', 'qa', 'docs', 'indicator']
 
 /** The topic names the PM may pass, for its brief and for a refusal. */
 export const TOPIC_HELP =
-  'start (who works on the project and how careful godmode is, together), who, care (whether godmode asks before risky actions), merging (the project\'s merge conditions: who gives the last review, green CI), review (who gives the last review before a merge: a person on GitHub, godmode\'s reviewer, or none), approvals (how many approvals from others, and whose), commits (whether godmode\'s agents commit, push and open draft PRs once the person says go, or ask each time; the person\'s own), autoMerge (whether godmode merges on its own once they hold), tickets (the Jira ticket-filing rules, rescanned or explained, through ticket_rules), branches (how godmode names a ticket\'s branch, as a pattern such as {KEY}-{slug}; asked here, never set through setup_finish\'s `answers`), attribution, indicator, agentCap, fixRoundLimit (the person\'s own); tracker, jira (the Jira questions again: server, site, project, statuses), qa (the QA mode and what it leads to), gitHost (the team\'s); all (every setup question but storage); update (only what is new since the note\'s godmode version); check (checks every saved answer against Jira, GitHub and package.json, saves what godmode repaired, and asks again what does not hold)'
+  'start (who works on the project and how careful godmode is, together), who, care (whether godmode asks before risky actions), merging (the project\'s merge conditions: who gives the last review, green CI), review (who gives the last review before a merge: a person on GitHub, godmode\'s reviewer, or none), approvals (how many approvals from others, and whose), commits (whether godmode\'s agents commit, push and open draft PRs once the person says go, or ask each time; the person\'s own), autoMerge (whether godmode merges on its own once they hold), tickets (the Jira ticket-filing rules, rescanned or explained, through ticket_rules), branches (how godmode names a ticket\'s branch, as a pattern such as {KEY}-{slug}; asked here, never set through setup_finish\'s `answers`), attribution, indicator, agentCap, fixRoundLimit (the person\'s own); tracker, jira (the Jira questions again: server, site, project, statuses), qa (the QA mode and what it leads to), docs (the documentation step after review, and documentation kept outside the code for godmode to write after each merge), gitHost (the team\'s); all (every setup question but storage); update (only what is new since the note\'s godmode version); check (checks every saved answer against Jira, GitHub and package.json, saves what godmode repaired, and asks again what does not hold)'
 
 /** The note's keys only a topic's questions may set: `setup_finish`'s free `answers` may not. */
 export const OWNED_KEYS: readonly string[] = [...new Set([...Object.values(TOPICS).flatMap(topic => topic.keys), ...UNRECORDED_KEYS])]
@@ -135,6 +140,12 @@ export const NEW_QUESTIONS: readonly NewQuestions[] = [
     topic: 'branches',
     what: 'how godmode names a ticket\'s branch, read from your commit hooks, docs or recent branches where they show it (godmode/<key>-<title> until now)',
     isMissing: answers => typeof answers.branchPattern !== 'string',
+  },
+  {
+    after: '0.10.0',
+    topic: 'docs',
+    what: 'the documentation step: after its review, godmode checks which documentation a change made out of date and updates it in the same PR; and whether the project keeps documentation outside the code (Confluence or another page tool) for godmode to write after each merge',
+    isMissing: answers => answers.docsCheck === undefined,
   },
 ]
 

@@ -43,6 +43,18 @@ proven first on a repo set up by hand.
 
 ## Status (2026-11-16)
 
+- 0.11.0 (2026-12-14), the documentation step (D84, Step 13c): setup finds where the
+  documentation lives in the repo and the documenting rules the project states, and writes
+  godmode's own rules into the conventions when it states none. After a clean review the
+  reviewer records, with `docs_check`, which documents the change made out of date; a
+  `stale` check is a fix round, the dev agent updates the documents in the same PR, and
+  ready and merge wait until the documentation is current at the PR's commit. Setup asks
+  one thing, whether the project keeps documentation outside the code; godmode finds the
+  place from a link, a name or a sentence, and after each merge a `godmode:docs` agent
+  writes there through godmode's own tools, by rules godmode learned of the page tool
+  (D83). Notes from before it keep the step off until `/godmode setup` answers it. Not yet
+  run live. Only Confluence, through the Atlassian connectors, has hints; another page tool
+  is learned through the model, reads first.
 - 0.10.0 (2026-12-08), learned rules (D83): godmode writes its own strict rules about the
   project's tools. Each need of the tracker (read a ticket, search, move, comment, file,
   the account, sites, projects, ticket types and fields) is met by a rule godmode learned
@@ -502,6 +514,42 @@ so far, and only Jira. Still to convert, each to the same mechanism:
   stack, as are the commit hooks and branch names.
 - **QA signals.** How a QA pass or fail is recognised (labels, comments, statuses) is fixed.
 - **Custom fields in the ticket-rules scan.**
+
+---
+
+## Step 13c — Documentation check at the end of a loop (D84)
+
+Built in 0.11.0; not yet run live. After the review passes and before the merge, a
+documentation step runs on every ticket.
+
+- **Where the docs are.** Setup finds where the project keeps its documentation (in the
+  repo, a wiki, a page tool) by itself and saves it as a learned rule. It asks only when it
+  finds none.
+- **The documenting rules.** godmode follows the project's own documenting rules when it
+  finds some (a docs guide, a contributing section, the shape the existing pages share).
+  When it finds none, it writes its own rules into its conventions and follows those, as it
+  does for every other area.
+- **The check.** The step compares the change with the documentation and lists what is now
+  out of date and why.
+- **The update.** A dev agent writes the updates into the same PR, following the
+  documenting rules. The reviewer reads them like the rest of the change.
+- **Outside the repo.** A project may keep documentation outside the code, in a page tool
+  such as Confluence, and it may not be technical (implementation notes, for example).
+  Setup asks whether the project has such documentation and wants godmode to keep it up to
+  date, and in which tool. These pages cannot go into the PR, so godmode writes the updates
+  straight into that tool, by itself, following the documenting rules.
+
+How it is built:
+
+- `hooks/docs.ts` finds the documentation and its rules, holds the step's settings and
+  records, and says what a gate still waits on. `hooks/docs-step.ts` serves the four tools:
+  `docs_check` (the reviewer), and `docs_pages`, `docs_publish` and `docs_done` (the docs
+  agent). `hooks/page-needs.ts` and `hooks/docs-pages.ts` reach the page tool through
+  learned rules, and find the place at setup.
+- The check counts only at the commit it was made at, like a verdict, so the documentation
+  update is reviewed and checked again at its own commit.
+- Still to do: hints for page tools other than Confluence; the report's line for a failed
+  outside write; a PR host other than GitHub for "has it merged".
 
 ---
 

@@ -24,6 +24,8 @@ import { indicatorOf } from './indicator'
 import { askGodmode, showingBlock } from './ask-block'
 import { questionText } from './ui-text'
 import { jiraSetup, personalJiraQuestions } from './jira'
+import { docsFactsOf, OWN_DOC_RULES_FILE } from './docs'
+import { outsideDocsSetup } from './docs-pages'
 import { branchPatternFoundOf, liveFactsOf } from './live-facts'
 import { endUnfinishedSetup } from './off'
 import { openGodmodePane } from './pane'
@@ -37,6 +39,9 @@ import {
   CARE_QUESTION,
   CI_QUESTION,
   commitWritesQuestion,
+  DOCS_CHECK_QUESTION,
+  DOCS_OUTSIDE_KEYS,
+  DOCS_OUTSIDE_QUESTION,
   extraQuestion,
   gapQuestions,
   isGitHubHost,
@@ -264,6 +269,7 @@ export const templateValues = (
     conventionsDir: paths.conventionsDir,
     decisionsLog: `${paths.conventionsDir}/decisions-log.md`,
     knowledgeFile: `${paths.conventionsDir}/knowledge.md`,
+    docsPlaces: text(answers.docsPlaces),
     adrDir: facts.conventions.map(path => /^(.*\/)?(adrs?|decisions)\//i.exec(path)?.[0]?.replace(/\/$/, '')).find(dir => dir !== undefined),
     date: paths.date,
   }
@@ -411,6 +417,13 @@ async function askAll($: EngineInterface, root: string, questions: readonly Ques
       notes.push(...jira.notes)
       board = jira.boardStatuses
     }
+    if (question.key === 'docsOutside' && answers.docsOutside === 'find' && unasked.length === 0) {
+      // The person's words for where the outside documentation is (D84): godmode digs for the place, and shows it once.
+      const outside = await outsideDocsSetup($, { ...given, ...answers }, askOne)
+      for (const key of DOCS_OUTSIDE_KEYS) delete answers[key]
+      Object.assign(answers, outside.answers)
+      notes.push(...outside.notes)
+    }
   }
   return { answers, notes, unasked }
 }
@@ -453,7 +466,7 @@ const liveQuestionsOf = (live: LiveFacts, given: Readonly<Record<string, Answer>
 
 /** The question that asks each open key ("?") on the summary, in the order setup asks them. */
 const openQuestionsOf = (facts: ScanFacts, scope: SetupScope, open: readonly string[], extras: readonly Question[], isFirstRound: boolean, live: Readonly<Record<string, Question>> = {}): Question[] => {
-  const byKey: Record<string, Question> = { mergeApprovals: APPROVALS_QUESTION, qaMode: peopleQaQuestion(facts), attribution: ATTRIBUTION, branchPattern: BRANCH_QUESTION, ...live }
+  const byKey: Record<string, Question> = { mergeApprovals: APPROVALS_QUESTION, qaMode: peopleQaQuestion(facts), attribution: ATTRIBUTION, branchPattern: BRANCH_QUESTION, docsOutside: DOCS_OUTSIDE_QUESTION, ...live }
   const asked = open.flatMap(key => byKey[key] ?? [])
   if (scope === 'personal') return [...asked.filter(question => question.half === 'personal'), ...extras.filter(question => question.half === 'personal')]
   return isFirstRound ? [...gapQuestions(facts), ...extras, STORAGE, TRACKER, ...asked] : asked
@@ -467,7 +480,8 @@ const changeGroups = (facts: ScanFacts, scope: SetupScope, live: Readonly<Record
   return [
     { label: 'Who or care', questions: isFull ? [WHO_QUESTION, CARE_QUESTION] : [CARE_QUESTION] },
     { label: 'Review and merging', questions: isFull ? [review, CI_QUESTION, AUTO_MERGE] : [AUTO_MERGE] },
-    ...(isFull ? [{ label: 'QA', questions: [peopleQaQuestion(facts), QA_AGENT_QUESTION] }] : []),
+    // A dialog offers four choices at most, so the documentation step (D84) shares a part with QA: both are checks on a change.
+    ...(isFull ? [{ label: 'QA and docs', questions: [peopleQaQuestion(facts), QA_AGENT_QUESTION, DOCS_CHECK_QUESTION, DOCS_OUTSIDE_QUESTION] }] : []),
     { label: isFull ? 'Tickets and the rest' : 'Attribution and commits', questions: isFull ? [TRACKER, STORAGE, BRANCH_QUESTION, ATTRIBUTION, commits] : [ATTRIBUTION, commits] },
   ]
 }
@@ -581,7 +595,7 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
     const asked = groups.filter(group => answer.picked.includes(group.label)).flatMap(group => group.questions)
     // A part asked again leaves nothing of its earlier branch: the QA follow-ups, or whose approvals counted.
     const dropped = asked.flatMap(question =>
-      question.key === 'qaMode' ? QA_KEYS.filter(key => key !== 'qaAgent') : question.key === 'mergeApprovals' ? ['mergeApprovals', 'humanReviewers'] : question.key === 'finalReview' ? ['finalReview', 'mergeApprovals', 'humanReviewers'] : [question.key],
+      question.key === 'qaMode' ? QA_KEYS.filter(key => key !== 'qaAgent') : question.key === 'mergeApprovals' ? ['mergeApprovals', 'humanReviewers'] : question.key === 'finalReview' ? ['finalReview', 'mergeApprovals', 'humanReviewers'] : question.key === 'docsOutside' ? DOCS_OUTSIDE_KEYS : [question.key],
     )
     for (const key of dropped) delete person[key]
     await ask(asked, {}, question => withSuggestion(question, suggestions))
@@ -601,7 +615,7 @@ async function askSetup($: EngineInterface, project: Project, facts: ScanFacts, 
  * has one (`"No attribution"` is false), else kept as given (a setting with no question).
  */
 const leftoverGiven = (facts: ScanFacts, extras: readonly Question[], known: Readonly<Record<string, Answer>>, person: Readonly<Record<string, Answer>>) => {
-  const questions = [WHO_QUESTION, CARE_QUESTION, reviewQuestion(), APPROVALS_QUESTION, CI_QUESTION, AUTO_MERGE, peopleQaQuestion(facts), QA_AGENT_QUESTION, TRACKER, STORAGE, BRANCH_QUESTION, ATTRIBUTION, commitWritesQuestion(), ...gapQuestions(facts), ...extras]
+  const questions = [WHO_QUESTION, CARE_QUESTION, reviewQuestion(), APPROVALS_QUESTION, CI_QUESTION, AUTO_MERGE, peopleQaQuestion(facts), QA_AGENT_QUESTION, TRACKER, STORAGE, BRANCH_QUESTION, ATTRIBUTION, commitWritesQuestion(), DOCS_CHECK_QUESTION, DOCS_OUTSIDE_QUESTION, ...gapQuestions(facts), ...extras]
   const out: Record<string, Answer> = {}
   for (const [key, value] of Object.entries(known)) {
     if (key in person) continue
@@ -881,6 +895,29 @@ async function writeProjectRules($: EngineInterface, path: string, answers: Read
   await $.fs.write(path, projectRulesText(answers, files, ownRulesIn(old)))
 }
 
+/**
+ * godmode's own documenting rules (D84), written from its template into the conventions folder
+ * when the project states none, and kept as they are when the file is there. Resolves the
+ * file's path as the note names it; undefined when there is nowhere to write it.
+ */
+async function writeOwnDocRules($: EngineInterface, project: Project, facts: ScanFacts, storage: StorageMode, answers: Readonly<Record<string, Answer>>) {
+  const dir = conventionsDirOf(project, storage, await claudeDirOf($))
+  if (dir === undefined) return undefined
+  const target = `${dir}/${OWN_DOC_RULES_FILE}`
+  if (!(await $.fs.exists(target).catch(() => false))) {
+    const template = await $.fs.read(`${$.plugin.root}/templates/optional/${OWN_DOC_RULES_FILE}`).catch(() => undefined)
+    if (template === undefined) return undefined
+    if (storage === 'gitignored') await ensureExcluded($, project, gitignoreLines(storage))
+    const values = templateValues(facts, answers, { conventionsDir: notePath(project, dir), date: new Date(await $.clock.now()).toISOString().slice(0, 10) })
+    // The file is written after the setup agent's last pass, so no placeholder may be left for it to fill.
+    await $.fs.write(target, fillTemplate(template, { docsPlaces: 'none found at setup; the first documents go next to what they describe.', ...values }))
+  }
+  return notePath(project, target)
+}
+
+/** Whether the answers leave the documenting rules to godmode: the step is on and the project stated none. */
+const needsOwnDocRules = (answers: Readonly<Record<string, Answer>>) => answers.docsCheck === true && (typeof answers.docsRules !== 'string' || answers.docsRules.trim() === '')
+
 /** The answers a note holds, as one line per half, for a report built from what was saved. */
 const savedLine = (label: string, answers: Readonly<Record<string, Answer>>) =>
   `${label}: ${Object.entries(answers).map(([key, value]) => `${key} ${JSON.stringify(value)}`).join(', ') || 'none'}.`
@@ -955,6 +992,9 @@ export async function setupFinish($: EngineInterface, input: Record<string, unkn
     )
   }
   const listed = stringsIn(input.conventions, 'conventions') ?? facts.conventions
+  // The documenting rules (D84): the project's own where the scan found some, else godmode's own, written now.
+  const docRules = needsOwnDocRules(shared) ? await writeOwnDocRules($, project, facts, storage as StorageMode, { ...shared, ...personal }) : undefined
+  if (docRules !== undefined) shared.docsRules = docRules
   // The plain-language rules file (D78), written from the answers into the conventions folder.
   const rulesDir = conventionsDirOf(project, storage as StorageMode, await claudeDirOf($))
   const rulesPath = rulesDir === undefined ? undefined : `${rulesDir}/${PROJECT_RULES_FILE}`
@@ -974,9 +1014,9 @@ export async function setupFinish($: EngineInterface, input: Record<string, unkn
     await writeProjectRules($, rulesPath, { ...shared, ...personal }, files)
   }
   const conventions = [
-    ...new Set([...listed, ...coveredPaths, ...run.written.map(entry => entry.path), ...(rulesPath === undefined ? [] : [rulesPath])].map(path => notePath(project, absoluteIn(project, path)))),
+    ...new Set([...listed, ...coveredPaths, ...run.written.map(entry => entry.path), ...(rulesPath === undefined ? [] : [rulesPath]), ...(docRules === undefined ? [] : [docRules])].map(path => notePath(project, absoluteIn(project, path)))),
   ]
-  const written = [...new Set([...run.written.map(entry => entry.path), ...(rulesPath === undefined ? [] : [rulesPath])].map(path => notePath(project, absoluteIn(project, path))))]
+  const written = [...new Set([...run.written.map(entry => entry.path), ...(rulesPath === undefined ? [] : [rulesPath]), ...(docRules === undefined ? [] : [docRules])].map(path => notePath(project, absoluteIn(project, path))))]
   const dir = await writeNote(
     $,
     { storage: storage as StorageMode, sharedAnswers: shared, minimumModels: {}, conventions, written, personalAnswers: personal, models: {} },
@@ -1155,6 +1195,13 @@ async function changeQuestionnaire($: EngineInterface, input: Record<string, unk
   const asked = await askAll($, project.root, plan.questions, given, question => withSuggestion(question, suggestions))
   const { notes, unasked } = asked
   const answers = changedAnswers(current, plan.topics, asked.answers)
+  // The documentation topic reads the repo again (D84): where the docs live, and the rules they state.
+  if (plan.topics.includes('docs')) {
+    const docs = await docsFactsOf($, facts).catch(() => undefined)
+    if (docs !== undefined && docs.places.length > 0) answers.docsPlaces = docs.places.join(', ')
+    if (docs?.rules !== undefined) answers.docsRules = docs.rules
+    else if (typeof current.docsRules === 'string') answers.docsRules = current.docsRules
+  }
   if (unasked.length > 0) {
     throw new SetupError(
       [
@@ -1336,7 +1383,16 @@ async function changeFinish($: EngineInterface, input: Record<string, unknown>) 
 
   const writtenAt = new Date(await $.clock.now()).toISOString()
   // The rules file follows the note (D78): written again whenever the team's half changes.
-  const saving = isSharedChanged ? await rewriteProjectRules($, project, found, next.shared, conventions) : conventions
+  // godmode's own documenting rules, written when the change turns the step on and the project states none (D84).
+  let kept = conventions
+  if (isSharedChanged && needsOwnDocRules(next.shared)) {
+    const docRules = await writeOwnDocRules($, project, await factsOf($, project), found.shared.storage, after)
+    if (docRules !== undefined) {
+      next.shared.docsRules = docRules
+      kept = await recheckedConventions($, project, conventions, [docRules])
+    }
+  }
+  const saving = isSharedChanged ? await rewriteProjectRules($, project, found, next.shared, kept) : kept
   if (isShared) {
     await writeSharedNote($, found.dir, { ...found.shared, godmodeVersion: isRestamped ? version : noteVersion, writtenAt, answers: next.shared, conventions: saving })
   }
@@ -1347,7 +1403,7 @@ async function changeFinish($: EngineInterface, input: Record<string, unknown>) 
 }
 
 /** The change topics that move the project rules, so the summary is shown before the save. */
-const RULES_TOPICS: readonly string[] = ['start', 'who', 'care', 'merging', 'qa', 'autoMerge', 'prApproval', 'tracker']
+const RULES_TOPICS: readonly string[] = ['start', 'who', 'care', 'merging', 'qa', 'autoMerge', 'prApproval', 'tracker', 'docs']
 
 const isRulesChange = (topics: readonly string[]) => topics.some(topic => RULES_TOPICS.includes(topic))
 

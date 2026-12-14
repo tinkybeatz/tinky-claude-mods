@@ -26,6 +26,7 @@ import {
   useAsks,
 } from './loop'
 import type { LoopCache } from './loop'
+import { DOCS_TOOLS, serveDocsCheck, serveDocsDone, serveDocsPages, serveDocsPublish } from './docs-step'
 import { changedConventions, godmodeVersionOf, projectOf, readNote } from './storage'
 import type { NoteLookup, Project } from './storage'
 import { codeReviewBlock, qaCheckBlock } from './qa-check'
@@ -108,13 +109,13 @@ const switchOnPlan = async ($: EngineInterface, project: Project): Promise<Switc
 }
 
 /**
- * Declares the four ticket tools (D24), `review_verdict` (D53), `qa_verdict` (D35) and the setup tools (Step 3) at each switch-on. No
+ * Declares the four ticket tools (D24), `review_verdict` (D53), `qa_verdict` (D35), the documentation tools (D84) and the setup tools (Step 3) at each switch-on. No
  * call takes a tool back, so after `/godmode off` they stay listed and answer "godmode is
  * off". Resolves the line to show when they could not be declared.
  */
 const registerTicketTools = async ($: EngineInterface) => {
   try {
-    for (const tool of [...TICKET_TOOLS, REVIEW_VERDICT_TOOL, QA_VERDICT_TOOL, ALLOW_ONCE_TOOL, TICKET_RULES_TOOL, ...SETUP_TOOLS]) await $.tool.register(tool)
+    for (const tool of [...TICKET_TOOLS, REVIEW_VERDICT_TOOL, QA_VERDICT_TOOL, ALLOW_ONCE_TOOL, TICKET_RULES_TOOL, ...DOCS_TOOLS, ...SETUP_TOOLS]) await $.tool.register(tool)
     return undefined
   } catch (error) {
     return `godmode could not add its ticket tools (${error instanceof Error ? error.message : String(error)}).`
@@ -366,6 +367,19 @@ export const register: Register = on => {
   }))
   on('tool.call', { tool: 'mcp__godmode__qa_verdict' }, ($, e) => serveQaVerdict($, cache, e)).catch(() => ({
     deny: 'godmode\'s qa_verdict tool failed before it could record anything.',
+  }))
+  // The documentation step (D84): the reviewer's check, and the docs agent's way to the pages outside the code.
+  on('tool.call', { tool: 'mcp__godmode__docs_check' }, ($, e) => serveDocsCheck($, cache, e)).catch(() => ({
+    deny: 'godmode\'s docs_check tool failed before it could record anything.',
+  }))
+  on('tool.call', { tool: 'mcp__godmode__docs_pages' }, ($, e) => serveDocsPages($, cache, e)).catch(() => ({
+    deny: 'godmode\'s docs_pages tool failed before it could read anything.',
+  }))
+  on('tool.call', { tool: 'mcp__godmode__docs_publish' }, ($, e) => serveDocsPublish($, cache, e)).catch(() => ({
+    deny: 'godmode\'s docs_publish tool failed before it could say what it wrote. Read the page with docs_pages before trying again: the write may have gone through.',
+  }))
+  on('tool.call', { tool: 'mcp__godmode__docs_done' }, ($, e) => serveDocsDone($, cache, e)).catch(() => ({
+    deny: 'godmode\'s docs_done tool failed before it could record anything.',
   }))
   on('tool.call', { tool: 'mcp__godmode__ticket_rules' }, ($, e) => serveTicketRules($, e)).catch(() => ({
     deny: 'godmode\'s ticket_rules tool failed before it could save anything.',

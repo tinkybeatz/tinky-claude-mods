@@ -1,5 +1,6 @@
 import type { ScanFacts } from '../types'
 import type { SetupScope } from '../types'
+import { DOCS_KEYS, NO_OUTSIDE_DOCS, OUTSIDE_DOCS_ON } from './docs'
 import { WORKING_KEYS } from './project-rules'
 import { qaSignalsOf } from './role'
 import type { Answer } from './storage'
@@ -71,6 +72,9 @@ export const mergeAnswers = (earlier: Readonly<Record<string, Answer>>, round: R
   return { ...kept, ...round }
 }
 
+/** The answers that say where the outside documentation is (D84): asked again, a place leaves nothing of the one before it. */
+export const DOCS_OUTSIDE_KEYS: readonly string[] = DOCS_KEYS.filter(key => key !== 'docsCheck')
+
 /** The Jira questions' keys: the server, the site, the project, and the board's name for each status. */
 export const JIRA_KEYS: readonly string[] = ['jiraServer', 'jiraCloudId', 'jiraProject', 'jiraStatusMap', 'jiraTodoStatus', 'jiraDoingStatus', 'jiraReviewStatus', 'jiraDoneStatus']
 
@@ -96,13 +100,17 @@ export const FIXED_KEYS: readonly string[] = [
   'autoMerge',
   'agentCap',
   'fixRoundLimit',
+  ...DOCS_KEYS,
+  'docsOutsideKept',
+  'docsPlaces',
+  'docsRules',
 ]
 
 /**
  * Answers that steer the questionnaire but are not written into the note: the storage
  * answer is where the note goes, and `qaHuman` only leads to the `qaMode` it records.
  */
-export const UNRECORDED_KEYS: readonly string[] = ['storage', 'qaHuman', 'jiraStatusMap', 'confirmed', ...WORKING_KEYS]
+export const UNRECORDED_KEYS: readonly string[] = ['storage', 'qaHuman', 'jiraStatusMap', 'confirmed', 'docsOutsideGiven', 'docsOutsideKept', ...WORKING_KEYS]
 
 /** Where PRs live, as the questionnaire and the scan settled it. */
 export const isGitHubHost = (facts: ScanFacts, answers: Readonly<Record<string, Answer>>) =>
@@ -329,6 +337,46 @@ export const BRANCH_QUESTION: Question = {
   ],
   half: 'shared',
   freeText: text => ({ branchPattern: text.trim() }),
+}
+
+/** Whether the documentation step runs (D84): on in every new setup, asked only on a change. */
+export const DOCS_CHECK_QUESTION: Question = {
+  key: 'docsCheck',
+  header: 'Docs check',
+  question:
+    'After godmode\'s review passes and before the merge, should it check which documentation the change made out of date, and have the dev agent update it in the same PR?',
+  choices: [
+    { label: 'On', value: true },
+    { label: 'Off', value: false },
+  ],
+  half: 'shared',
+}
+
+/** Typed text that means there is no documentation outside the code. */
+const NO_WORDS = /^(no|none|nope|nothing|n\/?a|not yet|later|decide later)\.?$/i
+
+/**
+ * Documentation kept outside the code (D84): asked in every full setup, since no scan can tell.
+ * The person answers in any words, a link, a name or a sentence; `find` sends godmode digging
+ * for the place through the connected tools, and what it finds is shown once for their yes.
+ */
+export const DOCS_OUTSIDE_QUESTION: Question = {
+  key: 'docsOutside',
+  header: 'Docs outside',
+  question:
+    'Does this project keep documentation outside the code that godmode should keep up to date after each merge: pages in a tool such as Confluence or Notion, technical or not (implementation notes, for example)? If so, paste a link to the space or to the page new documentation goes under, or just name it, under Other: godmode finds the rest.',
+  choices: [
+    { label: 'No', value: NO_OUTSIDE_DOCS },
+    { label: 'Decide later', value: NO_OUTSIDE_DOCS },
+  ],
+  half: 'shared',
+  freeText: (text): Record<string, Answer> => {
+    const said = text.trim()
+    if (NO_WORDS.test(said)) return { docsOutside: NO_OUTSIDE_DOCS }
+    // A place settled in an earlier round comes back as given, with its own answers beside it.
+    if (said === OUTSIDE_DOCS_ON) return { docsOutside: OUTSIDE_DOCS_ON }
+    return { docsOutside: 'find', docsOutsideGiven: said }
+  },
 }
 
 export const INDICATOR: Question = {

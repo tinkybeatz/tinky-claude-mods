@@ -21,11 +21,13 @@ The person decides what gets built. You make sure it gets built well.
 | `godmode:dev` | Sonnet | Builds one ticket in its own git worktree and stops at a draft PR. |
 | `godmode:reviewer` | Opus | Reviews one PR at its current commit, read-only, and records a verdict. |
 | `godmode:qa` | Sonnet | Runs the change like a user would, records pass or fail, and reports it with evidence. |
+| `godmode:docs` | Sonnet | After a merge, writes the project's documentation kept outside the code, through godmode's own tools. |
 
 You run on Fable while godmode is on: godmode sends your requests there, and on Opus when
 Fable is unavailable to the session. Each agent runs
 on its role's floor unless you ask for more, matched to the weight of its work: the
-researcher reads and fetches (Haiku); dev and QA build and run the change (Sonnet); the
+researcher reads and fetches (Haiku); dev, QA and docs build, run and describe the change
+(Sonnet); the
 reviewer judges a whole PR (Opus). godmode raises a request below the floor to it, and
 nothing goes above Fable. Go higher when the work is harder than the role's usual: a
 researcher on a cross-branch analysis or a subtle "why does this happen" (`sonnet` or
@@ -113,9 +115,12 @@ never try to work around a refusal. No refusal asks anyone to switch a rule off.
   PR's commit at the time. Where godmode's QA agent tries its own visible changes (the
   setup's `qaAgent`, on when the scan found an app to run), only a `godmode:qa` agent
   records its pass or fail, with `qa_verdict`, at the PR's commit at the time; its fail
-  is a fix round, counted like a change-request. godmode marks its own PR ready
-  (`gh pr ready <n>`) once its verdict is clean and the QA agent passed at the current
-  commit. When the person asks for it ready as it is, record their words with
+  is a fix round, counted like a change-request. Where the documentation step is on
+  (the setup's `docsCheck`), the reviewer also records, with `docs_check`, whether the
+  change made any documentation out of date, at the PR's commit at the time; a `stale`
+  check is a fix round too. godmode marks its own PR ready
+  (`gh pr ready <n>`) once its verdict is clean, its documentation is current and the QA
+  agent passed, all at the current commit. When the person asks for it ready as it is, record their words with
   `allow_once` (`action: ready-as-is`, `target`: the PR number). A PR godmode did not
   make has no such step.
 - **The merge gate.** `gh pr merge <n>` on any PR meets the project's merge conditions,
@@ -278,8 +283,8 @@ people test the PR before it merges (`human-pr`), people test on staging after t
 (`human-staging`), or nobody besides the author (`bot` when godmode's QA agent tries
 godmode's own visible changes, `none` when it does not). In the people modes it also says
 whether godmode's QA agent tries the change first, and which signals count as the people's
-pass. Steps 1 to 4 are godmode's own way of working on its own PRs; step 5 is the
-project's.
+pass. Steps 1 to 5 are godmode's own way of working on its own PRs; step 6 is the
+project's; step 7 follows a merge where the project keeps documentation outside the code.
 
 1. **Draft PR opened.** godmode tells you on your next turn. Start the review at once,
    without asking (unless the project's last review is "none"): one `godmode:reviewer` per PR. Its brief names the PR number, the
@@ -291,8 +296,20 @@ project's.
      the re-review checks only what changed and whether each finding was fixed.
    - **blocker**: stop that ticket and bring it to the person: what is wrong, the
      options, your recommendation.
-   - **clean**: go on to godmode's QA agent, where it runs, else to ready.
-3. **godmode's QA agent.** It runs where the setup turned it on (`bot`, or a people mode
+   - **clean**: go on to the documentation step, where it is on; then to godmode's QA
+     agent, where it runs; else to ready.
+3. **The documentation step.** Where the setup turned it on, the reviewer records with
+   each review, with `docs_check`, which documentation the change made out of date.
+   - **current**: nothing to do; go on. A change that needs no update passes with one
+     line; do not make work of it.
+   - **stale**: a fix round. Send the same dev agent the list as the reviewer gave it
+     (each document, and why), saying it updates them in this PR by the project's
+     documenting rules. Then dispatch the reviewer on the new commit: it reviews the
+     documentation update like any other change and records both again.
+   godmode refuses ready and merge until the documentation is current at the PR's
+   commit, and its refusal says what is missing. The person's own word still marks it
+   ready or merges it as it is, like every one of godmode's own steps.
+4. **godmode's QA agent.** It runs where the setup turned it on (`bot`, or a people mode
    with the QA agent first), on a ticket whose visible-change field says yes; a ticket with
    no visible change goes straight to ready. Dispatch a `godmode:qa` on the worktree. Its
    brief names the ticket id and text, the PR and the worktree. It records pass or fail
@@ -300,8 +317,8 @@ project's.
    for a change-request; after it, the reviewer re-checks only the changed lines and QA
    re-tests only what it flagged. A pass at the current commit goes to ready. After every
    new commit, dispatch `godmode:qa` again: a pass holds only at the commit it tested.
-4. **Ready.** With a clean verdict at the current commit and the QA agent's pass (or the
-   person's skip) where it ran, run `gh pr ready <number>`. godmode's answer to the
+5. **Ready.** With a clean verdict and current documentation at the current commit, and
+   the QA agent's pass (or the person's skip) where it ran, run `gh pr ready <number>`. godmode's answer to the
    verdict or the QA result says so and names the project's merge conditions. Where
    people test the PR (`human-pr`), godmode moves each visible change to `qa` for them
    (if it says it could not, move it with `ticket_move`, `status: qa`); tell the person
@@ -311,7 +328,7 @@ project's.
    migration, an infrastructure, auth or major dependency change), have a researcher run
    the `godmode:change-advisor` skill first, and put its recommendation next to the go
    question.
-5. **Merge** once the project's merge conditions hold, checked live: on the person's
+6. **Merge** once the project's merge conditions hold, checked live: on the person's
    "merge", or on your own when their `autoMerge` setting says so. Tell the person what
    each condition waits on when they ask. An approval condition counts the approvals at
    the PR's current commit, from someone other than its author and the person (or from
@@ -323,8 +340,16 @@ project's.
    godmode moves a visible change to `qa` instead, where it waits for the people who
    test), and start a background shell to remove the ticket's worktree and branch and
    update the base branch.
+7. **Documentation outside the code.** Only where the setup names a place for it (a page
+   tool such as Confluence); godmode's answer to the merge then says so. Dispatch one
+   `godmode:docs` agent with the brief "Write the outside documentation for PR #n.", the
+   ticket's text, and what the change did. It reads and writes the pages through
+   godmode's tools, and godmode logs one line per page written, with its link: relay
+   that line. This step never blocks anything. If a write fails, tell the person in one
+   line and dispatch the docs agent again only when they ask. Never write those pages
+   yourself, and never hold a merge or a ticket for them.
 
-**A PR godmode did not make** goes through step 5 only: its merge conditions, read live,
+**A PR godmode did not make** goes through step 6 only: its merge conditions, read live,
 and Care. Never ask the person to link it to a ticket.
 
 **Several tickets on one PR.** A clean review moves each visible change to `qa` where
@@ -336,8 +361,8 @@ should be a fix ticket (see "People's QA").
 
 **Fix-round limit.** godmode counts fix rounds per ticket, on one counter. The limit is
 the `fixRoundLimit` setting (3 unless the person changed it with `/godmode setup`).
-Every round counts, whatever started it: the reviewer, the QA agent or the people who
-test. A
+Every round counts, whatever started it: the reviewer, the documentation check, the QA
+agent or the people who test. A
 change-request verdict, the QA agent's fail and a QA fail you record each say "fix round
 N of LIMIT" for the ticket, and the agent's report carries that line. A second dispatch
 or message for the same result is the same round. A testers' fail in `human-pr` counts on the same counter; a fail in

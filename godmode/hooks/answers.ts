@@ -1,4 +1,5 @@
 import { checkedBranchPattern } from './branch-pattern'
+import { NO_OUTSIDE_DOCS, OUTSIDE_DOCS_ON } from './docs'
 import { CARE, COMMIT_WRITES, conditionIdsIn, FINAL_REVIEWS, WHO } from './project-rules'
 import { QA_MODES, QA_SIGNALS } from './role'
 import type { Answer } from './storage'
@@ -284,6 +285,18 @@ export const ANSWER_RULES: Readonly<Record<string, Rule>> = {
   // A note from before D80 names a prefix; `branch-pattern.ts` reads it as `<prefix>{key}-{slug}`.
   branchPrefix: { ...branch('branch prefix', true), topic: 'branches' },
   stack: plain(),
+  // The documentation step (D84): `find` is the working value while setup digs for the place the person named.
+  docsCheck: flag('docs'),
+  docsOutside: worded('docs', [NO_OUTSIDE_DOCS, OUTSIDE_DOCS_ON, 'find'], [[/^(no|nope|nothing|n\/?a|later|decide later|not yet)\b/i, NO_OUTSIDE_DOCS]]),
+  docsOutsideGiven: plain('docs'),
+  docsOutsideName: plain('docs'),
+  docsOutsideSite: plain('docs'),
+  docsOutsideSpace: plain('docs'),
+  docsOutsideParent: plain('docs'),
+  docsOutsideParentTitle: plain('docs'),
+  docsOutsideLink: plain('docs'),
+  docsPlaces: plain('docs'),
+  docsRules: plain('docs'),
 }
 
 const ruleOf = (key: string): Rule => ANSWER_RULES[key] ?? (key.endsWith('Command') ? command : plain())

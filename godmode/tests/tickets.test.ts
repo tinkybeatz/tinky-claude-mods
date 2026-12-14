@@ -468,14 +468,14 @@ const callTool = async ($: Engine, name: string, input: Record<string, unknown>)
 
 const godmode = ($: Engine, args = '') => $.command.run({ command: 'godmode', args } as Parameters<typeof $.command.run>[0])
 
-test('switching on declares the four ticket tools, the verdict tools and the setup tools', async ($, on) => {
+test('switching on declares the four ticket tools, the verdict tools, the documentation tools and the setup tools', async ($, on) => {
   const world = makeWorld()
   await setUpProject(world)
   mountWorld(on, world)
 
   await godmode($)
 
-  expect(world.tools).toEqual([...TICKET_TOOL_NAMES, 'review_verdict', 'qa_verdict', 'allow_once', 'ticket_rules', ...SETUP_TOOL_NAMES])
+  expect(world.tools).toEqual([...TICKET_TOOL_NAMES, 'review_verdict', 'qa_verdict', 'allow_once', 'ticket_rules', 'docs_check', 'docs_pages', 'docs_publish', 'docs_done', ...SETUP_TOOL_NAMES])
 })
 
 test('the ticket tools work end to end through the plugin, in the note\'s storage', async ($, on) => {

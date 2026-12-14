@@ -67,12 +67,25 @@ relays it in a line or two.
      (with others), attribution (when neither the person's rules nor the history tell), and
      whether godmode's agents commit, push and open draft PRs once the person says go (only
      when the person's own rules hold commits for an explicit ask).
+   - **Documentation.** godmode reads where the project keeps its documentation in the
+     repo (docs folders, READMEs, API descriptions, decision records, a docs site's
+     configuration) and the documenting rules it states (a style or documentation guide,
+     or a documentation section of `CONTRIBUTING.md`, `AGENTS.md` or `CLAUDE.md`); the
+     summary's "Docs" line shows both. It never asks for them. The one question is
+     whether the project keeps documentation outside the code for godmode to keep up to
+     date after each merge (pages in a tool such as Confluence, technical or not). Any
+     answer does: a link to the space or to the page new documentation goes under, a
+     name, a sentence, or no. godmode digs for the place through the page tools connected
+     to the session, shows what it found once for a keep-or-change answer, and asks again
+     only when it found nothing. Never ask the person for a space key or a page id. If
+     your brief carries their answer, pass it as `given` (`docsOutside`: their words, or
+     `No`).
    - **The person's own rules win.** A rule of theirs that forbids AI attribution sets it
      off whatever the history shows; a rule that holds commits for their ask becomes the
      commits question. Every clash between their rules and godmode's loop is settled in this
      dialog, so none is left for your report.
    - **The confirm.** The summary again, then "Save" or "Change something". A change asks
-     the parts the person picks again (Who or care, Merging, QA, Tickets and the rest) and
+     the parts the person picks again (Who or care, Review and merging, QA and docs, Tickets and the rest) and
      shows the summary again. When the person types the change in their own words, the
      tool stops and hands you their words: report them to the PM. A brief that says the
      person already confirmed passes `confirmed: true` in `given`.
@@ -140,6 +153,16 @@ relays it in a line or two.
      described and no further; godmode refuses an edit to an existing conventions file
      before that yes. On a no, treat them as solid. Missing pieces go in new files either
      way.
+   **The documenting rules.** When the scan's "Docs" line names the project's own
+   documenting rules, they are the rules: change nothing. When it says godmode's own,
+   `setup_finish` writes `docs-style.md` into the conventions folder from godmode's
+   template, unless the file is there. If the project has documentation and no stated
+   rules, write that file yourself first (`setup_write_preset` with
+   `optional: ["docs-style.md"]`), then read three or four of the existing documents and
+   rewrite its "Writing" and "Shape" sections to the shape those pages already share
+   (their language, their headings, how they show commands): the project's habit is the
+   rule, godmode's template only fills what the pages do not show.
+
    Then read each file you wrote. Fill every `{{placeholder}}` still in it from what you
    know of the project (see the placeholder table in the templates folder's
    `README.md`), or remove the line that holds it when the fact does not exist for this

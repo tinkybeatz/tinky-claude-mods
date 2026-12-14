@@ -3,6 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { ScanFacts } from '../types'
 import { hookBranchRuleIn, KEY, patternInDoc, patternOfBranches, SLUG } from './branch-pattern'
 import type { HookBranchRule } from './branch-pattern'
+import { docsFactsOf } from './docs'
 import { NO_LIVE_FACTS } from './project-rules'
 import type { LiveFacts, Protection } from './project-rules'
 import { attributionIn } from './rules'
@@ -241,7 +242,8 @@ export async function branchPatternFoundOf($: EngineInterface, facts: ScanFacts)
 /** Every live fact setup reads, silently; a read that fails is an item left open. The person's own rules are read with or without git (D79). */
 export async function liveFactsOf($: EngineInterface, facts: ScanFacts): Promise<LiveFacts> {
   const standing = await standingRulesOf($, facts.root).catch(() => undefined)
-  const withRules = (live: LiveFacts): LiveFacts => (standing === undefined ? live : { ...live, standing })
+  const docs = await docsFactsOf($, facts).catch(() => undefined)
+  const withRules = (live: LiveFacts): LiveFacts => ({ ...live, ...(standing === undefined ? {} : { standing }), ...(docs === undefined ? {} : { docs }) })
   if (!facts.git.hasGit) return withRules(NO_LIVE_FACTS)
   const [protection, ci, mergeMethod, attribution, branchPattern] = await Promise.all([
     protectionOf($, facts).catch((error: unknown): LiveFacts['protection'] => ({ status: 'unreadable', reason: error instanceof Error ? error.message : String(error) })),

@@ -13,7 +13,7 @@
     {
       "name": "godmode",
       "source": "./godmode",
-      "description": "An agentic development loop: a PM main thread that files tickets and dispatches dev, review, QA and research agents, for any project"
+      "description": "An agentic development loop: a PM main thread that files tickets and dispatches dev, review, QA, docs and research agents, for any project"
     }
   ]
 }

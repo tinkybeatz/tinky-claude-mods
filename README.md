@@ -6,7 +6,7 @@ function hooks. This repository holds several mods, one folder each.
 | Mod | What it does |
 | --- | --- |
 | [`dispatch-panel`](dispatch-panel/) | A side panel listing dispatched agents and background shells, with their purpose, input and output tokens and duration, in Active and Finished tabs, coloured by what each agent is doing. |
-| [`godmode`](godmode/) | An agentic development loop for any project, solo or with others: a PM main thread files tickets and dispatches dev, review, QA and research agents. It follows the project's own rules (merge conditions, QA, tickets, conventions), set up from two questions and a short summary and kept in a plain-language rules file, and asks before risky actions only if you want it to. Its own side pane, one of four ways to show it is on, lists what waits on you, its tickets and its agents. Being tested; expect changes. |
+| [`godmode`](godmode/) | An agentic development loop for any project, solo or with others: a PM main thread files tickets and dispatches dev, review, QA, docs and research agents. It follows the project's own rules (merge conditions, QA, tickets, conventions), set up from two questions and a short summary and kept in a plain-language rules file, and asks before risky actions only if you want it to. Its own side pane, one of four ways to show it is on, lists what waits on you, its tickets and its agents. Being tested; expect changes. |
 
 ## Installing on a new machine
 
@@ -89,6 +89,19 @@ transcript says so). Setup finds the Jira site, project and statuses itself, fro
 you paste, a name you say, or the ticket keys your branches and commits already use, and
 shows what it found once; it no longer asks for a project key. `/godmode audit` lists the
 learned rules and checks each read against the tracker.
+Since 0.11.0, a documentation step ends each of godmode's PRs. Setup finds where the
+project's documentation lives (docs folders, READMEs, API descriptions, decision records)
+and the documenting rules it states, without asking; where the project states none,
+godmode writes its own into the conventions and follows those. After its review passes,
+godmode's reviewer lists each document the change made out of date and why, the dev agent
+updates them in the same PR, and the PR is marked ready only once the documentation is
+current at its commit. Setup asks one thing: whether the project keeps documentation
+outside the code for godmode to keep up to date (pages in a tool such as Confluence,
+technical or not). Paste a link, name the place, or say no; godmode finds the rest and
+shows it once. After each merge it writes there by itself, logs one line per page with its
+link, and never deletes a page; a write that fails blocks nothing. A project set up before
+0.11.0 keeps the step off until `/godmode setup` (topic `docs`) turns it on. Confluence,
+through the Atlassian connectors, is the only page tool tried so far.
 Jira is the only ticket tracker godmode works with for now. The learning itself is general,
 but the instructions it digs with (how to find the connector, how to search, how statuses
 map) are written for Jira; another tracker could be read but not written to. More trackers

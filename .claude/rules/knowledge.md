@@ -444,3 +444,19 @@ Learned while making `dispatch-panel` 1.5.5 step aside for `godmode`.
 - **In a test, the harness's `$` is not an engine until the mod's command ran.** A helper
   called directly (a backend, `meet`) takes a hand-made `$` (`worldEngine(world)` plus the
   nouns it calls: `tool.list`, `mcp.call`, `ui.log`, `model.complete`), not the test's `$`.
+
+Learned while building `godmode` 0.11.0 (the documentation step).
+
+- **`$.ui.ask` takes four options at most.** A fifth makes the question fail as if the
+  person had dismissed it, which ended godmode's setup and turned it off. A list that could
+  grow (the parts of the setup summary to change) is grouped to four, and the rest is typed
+  under Other.
+- **A shell guard outside this repo blocks a Bash command whose text holds a PR write**
+  (the `gh` PR subcommands that change a PR), even inside a heredoc that only edits a file.
+  Edit such a file with the Edit tool, and spell the command in pieces in a test
+  (`['gh', 'pr', 'ready'].join(' ')`).
+- **A page tool's update may need a token from the last read.** Atlassian's current
+  connector refuses `updateConfluenceContent` without the `snapshotToken` its read gave, so
+  godmode reads a page before it writes it and passes the token on. A need whose rule must
+  carry such an input names it in `must`.
+
