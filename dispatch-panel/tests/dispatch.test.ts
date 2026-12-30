@@ -18,6 +18,35 @@ const PANE_PROPS = {
 const mountPane = ($: Engine) =>
   $.ui.mount({ plugin: 'dispatch-panel', surface: 'terminal', component: 'Pane', requestId: 'dispatches', props: PANE_PROPS })
 
+type ListedAgent = {
+  id: string
+  description: string
+  type: string
+  status: AgentStatus
+  parentId?: string
+  teammateId?: string
+}
+
+const NO_TOKEN_SAMPLES: number[] = []
+
+/**
+ * An agent as `agent.list` answers it, from the fields a test cares about. Newer engines
+ * list more required fields than older ones know, so the rest are fixed values here and
+ * the return type is left to inference: naming `AgentInfo` would refuse them on an older
+ * engine's types.
+ */
+const listedAgent = (agent: ListedAgent) => ({
+  kind: 'local_agent' as const,
+  taskStatus: 'running' as const,
+  label: agent.description,
+  startTime: 0,
+  cwd: '/tmp',
+  tokenCount: 0,
+  tokenSamples: NO_TOKEN_SAMPLES,
+  hasRow: true,
+  ...agent,
+})
+
 test('a backgrounded Bash call moves from the active tab to the finished tab, and clear drops it', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   on('classic.Stop', () => ({}))
@@ -109,12 +138,9 @@ test('an agent is coloured by its activity: named outright by its description, o
   const clock = mock.clock(on, { now: 1_000_000 })
   const asked: string[] = []
   mock.store(on)
-  const listed = ['Implement the export button', 'Update PROD-4882 in Jira'].map(id => ({
-    id,
-    description: id,
-    type: 'general-purpose',
-    status: 'running' as const,
-  }))
+  const listed = ['Implement the export button', 'Update PROD-4882 in Jira'].map(id =>
+    listedAgent({ id, description: id, type: 'general-purpose', status: 'running' }),
+  )
   on('agent.list', () => ({ value: listed }))
   on('command.register', () => ({ value: {} }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
@@ -217,7 +243,7 @@ test("a running agent's card shows its current action, and thinking between tool
 test('an agent the engine stops listing is moved to finished, and clear all drops active rows too', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.store(on)
-  let listed = [{ id: 'agent-x', description: 'Stuck agent', type: 'claude', status: 'running' as const }]
+  let listed = [listedAgent({ id: 'agent-x', description: 'Stuck agent', type: 'claude', status: 'running' })]
   on('agent.list', () => ({ value: listed }))
   on('model.classify', () => ({ value: 'something else' }))
   on('command.register', () => ({ value: {} }) as never)
@@ -235,7 +261,7 @@ test('an agent the engine stops listing is moved to finished, and clear all drop
   expect(await pane.find({ type: 'Button', text: 'Active (0)' })).toBeDefined()
   expect(await pane.find({ type: 'Button', text: 'Finished (1)' })).toBeDefined()
 
-  listed = [{ id: 'agent-y', description: 'Another agent', type: 'claude', status: 'running' as const }]
+  listed = [listedAgent({ id: 'agent-y', description: 'Another agent', type: 'claude', status: 'running' })]
   await clock.advance(1000)
   expect(await pane.find({ type: 'Button', text: 'Active (1)' })).toBeDefined()
   await $.command.run({ command: 'dispatches', args: 'clear all' } as Parameters<typeof $.command.run>[0])
@@ -284,7 +310,7 @@ test('an agent that hands back and goes idle is finished, and returns to active 
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.store(on)
   let status: 'running' | 'idle' = 'running'
-  on('agent.list', () => ({ value: [{ id: 'agent-z', description: 'Build PROD-4888', type: 'dev', status }] }))
+  on('agent.list', () => ({ value: [listedAgent({ id: 'agent-z', description: 'Build PROD-4888', type: 'dev', status })] }))
   on('model.classify', () => ({ value: 'writing or changing code' }))
   on('command.register', () => ({ value: {} }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
@@ -309,13 +335,13 @@ test('an agent that hands back and goes idle is finished, and returns to active 
 test('an idle teammate is waiting for a message, so it stays active', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.store(on)
-  const teammate = {
+  const teammate = listedAgent({
     id: 'mate-1',
     teammateId: 'researcher@team',
     description: 'Research the API',
     type: 'teammate',
-    status: 'idle' as const,
-  }
+    status: 'idle',
+  })
   on('agent.list', () => ({ value: [teammate] }))
   on('model.classify', () => ({ value: 'searching or researching' }))
   on('command.register', () => ({ value: {} }) as never)
@@ -364,8 +390,8 @@ test("what a dispatched agent starts is listed inside its card, stays active whi
   const statuses: { lead: AgentStatus; helper: AgentStatus } = { lead: 'running', helper: 'running' }
   on('agent.list', () => ({
     value: [
-      { id: 'lead', description: 'Research realtime collaboration', type: 'general-purpose', status: statuses.lead },
-      { id: 'helper', description: 'Compare CRDT libraries', type: 'Explore', status: statuses.helper, parentId: 'lead' },
+      listedAgent({ id: 'lead', description: 'Research realtime collaboration', type: 'general-purpose', status: statuses.lead }),
+      listedAgent({ id: 'helper', description: 'Compare CRDT libraries', type: 'Explore', status: statuses.helper, parentId: 'lead' }),
     ],
   }))
   on('model.classify', () => ({ value: 'searching or researching' }))

@@ -30,6 +30,32 @@ export const FAILED_MARK_COLOR = '#ef4444'
 export const activityColor = (row: Dispatch) =>
   ACTIVITIES.find(activity => activity.label === row.activity)?.color ?? NEUTRAL_COLOR
 
+/**
+ * A second colour per activity, by tag, for the layout drawn with pixels. The colours above
+ * are terminal-bright and some vanish on a light background; these are mid-tones that read on
+ * a dark and on a light one alike.
+ */
+const ACTIVITY_TONES: Readonly<Record<(typeof ACTIVITIES)[number]['tag'], string>> = {
+  code: '#6A9BCC',
+  review: '#C46686',
+  jira: '#2E9191',
+  git: '#A9579E',
+  research: '#C9A82D',
+  plan: '#4C9F70',
+  docs: '#8C8A82',
+  setup: '#8468B8',
+  data: '#9AAE3F',
+  other: '#C4703C',
+}
+
+/** The mid-tone of shells, and of agents whose activity is not known yet. */
+export const NEUTRAL_TONE = '#788C5D'
+
+export const activityTone = (row: Dispatch) => {
+  const tag = ACTIVITIES.find(activity => activity.label === row.activity)?.tag
+  return tag === undefined ? NEUTRAL_TONE : ACTIVITY_TONES[tag]
+}
+
 /** The short activity tag shown after the agent's type, once the classifier has picked one. */
 export const activityTag = (row: Dispatch) => ACTIVITIES.find(activity => activity.label === row.activity)?.tag
 

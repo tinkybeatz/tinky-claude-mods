@@ -460,3 +460,51 @@ Learned while building `godmode` 0.11.0 (the documentation step).
   godmode reads a page before it writes it and passes the token on. A need whose rule must
   carry such an input names it in `must`.
 
+
+Learned while giving `dispatch-panel` a layout for the desktop app (1.6.0, 2026-12-30).
+
+- **An atom works only in the module that made it.** `claude plugin validate` refuses
+  `read` or `update` on an atom imported from another file of the mod: it follows a
+  source only to a reference with literal `plugin` and `key`, or to `atom(...)` in the
+  same module. Each module makes its own atoms over the same key; constants and pure
+  functions import as usual.
+- **`$` crosses a file only into a function declaration.** A render helper in another
+  file that takes `$` is written `export async function draw($, e) { ... }`. An arrow
+  function bound to a `const` is refused at the call that passes `$`.
+- **Every running session rewrites `.claude-plugin/types/` with its own engine's types.**
+  A session that has the mod loaded lays its version's declarations on each reload, so
+  with sessions of several versions open, `tsc -p` answers differently from one minute to
+  the next (on this machine: 2.1.323, 2.1.330 and 2.1.357 within ten minutes). Keep a
+  copy of each version's folder and type-check against every copy; write against the
+  oldest. The newer `AgentInfo` has required fields the older lacks (`kind`,
+  `taskStatus`, `label`, `startTime`, `cwd`, `tokenCount`, `tokenSamples`, `hasRow`) and
+  an optional `model`, so a test's listed agent comes from a helper with no return
+  annotation, and the hook reads `model` with `'model' in agent`.
+- **No element on the desktop takes pixels for spacing.** A number in `gap`, `padding`
+  or `margin` is character cells on every surface; the step names (`xs` to `xl`) are the
+  desktop's own scale, whose pixel values the API does not state. `dispatch-panel` maps
+  its design's 4, 8, 12, 16 and 24 to `xs`, `sm`, `md`, `lg` and `xl` in one constant.
+  Only `Svg` takes CSS pixels (`width`, `height`), so dots and bars are `Svg`.
+- **A Box has one border on all four sides, and a Button holds only text.** No
+  per-side border (so no divider line inside a card), no radius value, no `Svg` inside a
+  `Button` (so no icon-only button), and the desktop draws its native button whatever
+  `plain` says.
+- **A Pane's render input reports no light or dark.** Theme keys (`text`, `inactive`,
+  `claude`, `error`) follow the person's theme; a tint with no key is one translucent
+  mid-grey that reads on both (`#8C8A8233`). `colorScheme` exists only on the backdrop.
+- **`placement` grew values.** Newer engines add `widget` (the desktop's minimized pane)
+  and `full`. Read it into a `string` before comparing, or the older types refuse the
+  comparison.
+- **A pane's width is asked, never read back.** `$.ui.open({ id, columns })` again is the
+  one way to widen or narrow a pane, in cells, and nothing answers whether it was
+  granted. The next `ui.render` carries `bodyColumns`, and that number is what tells a
+  granted width from a refused one.
+- **In a file the hooks module imports, every helper that takes `$` is a function
+  declaration**, one that only calls another in the same file included.
+- **A test's `press` awaits the handler's promise.** A rejection the handler does not
+  catch fails the test as "ui.press hook was skipped", so a handler catches what a `$`
+  call it does not depend on may throw (`$.ui.open` for a width).
+- **TypeScript 5.4 to 5.8 report `TS2589` on a typed `tool.call` under the 2.1.357
+  types** when many MCP tools are connected ("Type instantiation is excessively deep"):
+  at `on('tool.call', { tool: 'Bash' }, ...)` and at the first `$.tool.call` of the
+  tests. The same code on the same types passes with TypeScript 5.9.3.
