@@ -14,11 +14,11 @@ const MASTER_BRIEF = 'Totals on the checkout page are off by one cent for some c
 const LIST_COLUMNS = 40
 const WIDE_COLUMNS = 100
 
-const paneProps = (bodyColumns: number, placement: 'dock' | 'widget' = 'dock') => ({
+const paneProps = (bodyColumns: number) => ({
   title: 'Dispatched',
   isFocused: false,
   bodyColumns,
-  placement,
+  placement: 'dock' as const,
   scroll: { offset: 0, bodyRows: 30 },
   view: {},
 })
@@ -132,7 +132,8 @@ test('a minimized pane draws only the counts', async ($, on) => {
     surface: 'desktop',
     component: 'Pane',
     requestId: 'dispatches',
-    props: paneProps(LIST_COLUMNS, 'widget'),
+    // Engines older than the minimized seat do not name `widget` in their types, so the props are not checked here.
+    props: { ...paneProps(LIST_COLUMNS), placement: 'widget' } as never,
   })
 
   expect(await widget.find({ text: '1 active · 0 finished' })).toBeDefined()
