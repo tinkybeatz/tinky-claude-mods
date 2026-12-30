@@ -11,11 +11,13 @@ import {
   activityFromDescription,
   activityTag,
 } from './kinds'
+import { renderGraphical } from './desktop'
+import { formatCount, formatDuration, formatUntil } from './format'
+import { CLASSIFIER_BRIEF, MAX_BRIEF, MAX_COMMAND, clipTitle, fileTouchOf, withEnd, withFile, withOutcome, withStep, withTokens } from './record'
+import { ENDED, NO_DETAILS, PANE, TITLE, isRunning, limitName, widenedFor } from './state'
 import { buildTree, descendantsOf, dropFinishedTrees, liveRootIds } from './tree'
 import type { Descendant } from './tree'
 
-const PANE = 'dispatches'
-const TITLE = 'Dispatched'
 const MAX_ROWS = 100
 const OUTER_X = 2
 const OUTER_Y = 1
@@ -25,15 +27,11 @@ const ACTION_BACKGROUND = '#3a3a3a'
 const WIDTH_SHARE = 2 / 3
 const MIN_COLUMNS = 24
 const COLUMNS_KEY = 'columns'
-/** The footer's name for each rate-limit window; any other kind shows its own name. */
-const LIMIT_NAMES: Readonly<Record<string, string>> = { five_hour: 'Session (5h)', seven_day: 'Week', spend_limit: 'Spend' }
 const LIMIT_EMPTY_COLOR = '#3a3a3a'
 /** A bar turns yellow, then red, as its window fills. */
 const limitColor = (percent: number) => (percent >= 90 ? '#ef4444' : percent >= 70 ? '#facc15' : '#22c55e')
 /** Catch-all agent types: the card's subtitle names an agent's type only when it is not one of these. */
 const GENERIC_TYPES = new Set(['general-purpose', 'claude', 'agent'])
-
-const ENDED = new Set(['completed', 'failed', 'killed', 'done'])
 
 /**
  * The panel's status for an agent the engine lists. A subagent that handed back its
@@ -52,7 +50,10 @@ const tab = atom({ plugin: 'dispatch-panel', key: 'tab' } as const, 'active' as 
 const isSized = atom({ plugin: 'dispatch-panel', key: 'isSized' } as const, false)
 const limits = atom({ plugin: 'dispatch-panel', key: 'limits' } as const, [] as UsageLimit[])
 const collapsed = atom({ plugin: 'dispatch-panel', key: 'collapsed' } as const, { agent: false, shell: false } as Record<DispatchKind, boolean>)
+const expanded = atom({ plugin: 'dispatch-panel', key: 'expanded' } as const, {} as Record<string, boolean>)
+const details = atom({ plugin: 'dispatch-panel', key: 'details' } as const, NO_DETAILS)
 const hiddenForGodmode = atom({ plugin: 'dispatch-panel', key: 'isHiddenForGodmode' } as const, false)
+
 /**
  * godmode's on switch and indicator style, `isOn` and `indicator` on plugin `godmode`. While
  * godmode is on with its own side pane as the indicator, that pane lists what this one does,
@@ -72,7 +73,8 @@ const NOW_REF = { plugin: 'dispatch-panel', key: 'now' } as const
 /** The docked pane's width as last drawn; the render hook records it, since no `$` call reports it. */
 let measuredColumns: number | undefined
 
-const isRunning = (row: Dispatch) => !ENDED.has(row.status)
+/** The tool whose call starts an agent. */
+const SPAWN_TOOL = 'Agent'
 
 /** A task-notification row's id and status, in the order the engine writes them. */
 const TASK_NOTIFICATION = /<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([^<]+)<\/status>/g
@@ -80,6 +82,12 @@ const TASK_NOTIFICATION = /<task-id>([^<]+)<\/task-id>[\s\S]*?<status>([^<]+)<\/
 const NOTIFIED_STATUS: Readonly<Record<string, string>> = { completed: 'done', failed: 'failed', killed: 'killed' }
 
 const firstLine = (text: string) => text.split('\n')[0]?.trim() ?? ''
+
+/**
+ * The model an agent the engine lists runs on. Read by name, since an engine older than
+ * the field lists agents without it.
+ */
+const modelOf = (agent: AgentInfo) => ('model' in agent && typeof agent.model === 'string' ? agent.model : undefined)
 
 const upsert = ($: EngineInterface, id: string, patch: (row: Dispatch | undefined) => Dispatch | undefined) =>
   update($, dispatches, list => {
@@ -102,15 +110,9 @@ const applyNotifications = async ($: EngineInterface, raw: string) => {
     await upsert($, id, row =>
       row === undefined || (!isRunning(row) && row.status !== 'done')
         ? undefined
-        : { ...row, status: ended, endedAt: row.endedAt ?? at },
+        : withEnd(row, ended, at),
     )
   }
-}
-
-const formatCount = (count: number) => {
-  if (count < 1000) return `${count}`
-  if (count < 1_000_000) return `${(count / 1000).toFixed(1)}k`
-  return `${(count / 1_000_000).toFixed(2)}M`
 }
 
 const storedColumns = async ($: EngineInterface) => {
@@ -118,8 +120,14 @@ const storedColumns = async ($: EngineInterface) => {
   return typeof stored === 'number' ? stored : undefined
 }
 
+/**
+ * Opens the pane at its remembered width. While the graphical layout has the details open
+ * beside the list, the pane is kept at the widened width: an open at the list's width
+ * would fold the details over the list.
+ */
 const openPane = async ($: EngineInterface) => {
-  const columns = await storedColumns($)
+  const [stored, shown = NO_DETAILS] = await Promise.all([storedColumns($), read($, details)])
+  const columns = shown.id !== '' && shown.listColumns > 0 ? widenedFor(shown.listColumns) : stored
   return $.ui.open({ id: PANE, title: TITLE, ...(columns === undefined ? {} : { columns }) })
 }
 
@@ -158,29 +166,6 @@ const fitWidth = async ($: EngineInterface) => {
   await $.ui.open({ id: PANE, title: TITLE, columns })
 }
 
-const formatDuration = (ms: number) => {
-  const seconds = Math.max(0, Math.floor(ms / 1000))
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = seconds % 60
-  if (h > 0) return `${h}h${String(m).padStart(2, '0')}m`
-  if (m > 0) return `${m}m${String(s).padStart(2, '0')}s`
-  return `${s}s`
-}
-
-/** Time left until an ISO timestamp, as `2h14m` or `3d04h`; empty when unknown or past. */
-const formatUntil = (iso: string | undefined, at: number) => {
-  const resets = iso === undefined ? Number.NaN : Date.parse(iso)
-  if (Number.isNaN(resets) || resets <= at) return ''
-  const minutes = Math.ceil((resets - at) / 60_000)
-  const d = Math.floor(minutes / 1440)
-  const h = Math.floor((minutes % 1440) / 60)
-  const m = minutes % 60
-  if (d > 0) return `${d}d${String(h).padStart(2, '0')}h`
-  if (h > 0) return `${h}h${String(m).padStart(2, '0')}m`
-  return `${m}m`
-}
-
 /**
  * Reads the account's rate-limit windows, as the status line has them. The plain
  * `$.session.usage()` call costs nothing; the atom is written only when a window moved.
@@ -216,20 +201,19 @@ const syncAgents = async ($: EngineInterface, at: number) => {
           status,
           startedAt: at,
           parentId: agent.parentId,
+          model: modelOf(agent),
           ...(activityFromDescription(agent.description) === undefined
             ? {}
             : { activity: activityFromDescription(agent.description), isClassified: true }),
         }
       }
       const parentId = row.parentId ?? agent.parentId
-      if (row.status === status && row.parentId === parentId) return undefined
-      const hasEnded = ENDED.has(status)
-      return {
-        ...row,
-        status,
-        parentId,
-        endedAt: hasEnded ? (row.endedAt ?? at) : undefined,
-      }
+      const model = row.model ?? modelOf(agent)
+      if (row.status === status && row.parentId === parentId && row.model === model) return undefined
+      const known = { ...row, parentId, model }
+      if (row.status === status) return known
+      // A woken agent runs again: its end time goes, and its next end is logged as a new step.
+      return ENDED.has(status) ? withEnd(known, status, at) : { ...known, status, endedAt: undefined }
     })
   }
   // An agent the engine no longer lists is over, whatever its row last said:
@@ -237,7 +221,7 @@ const syncAgents = async ($: EngineInterface, at: number) => {
   const listed = new Set(agents.map(agent => agent.id))
   await update($, dispatches, list =>
     (list ?? []).map(row =>
-      row.kind === 'agent' && isRunning(row) && !listed.has(row.id) ? { ...row, status: 'done', endedAt: at } : row,
+      row.kind === 'agent' && isRunning(row) && !listed.has(row.id) ? withEnd(row, 'done', at) : row,
     ),
   )
 }
@@ -254,7 +238,7 @@ const endOrphanShells = async ($: EngineInterface, at: number) =>
     return rows.map(row => {
       const owner = row.parentId === undefined ? undefined : byId.get(row.parentId)
       if (row.kind !== 'shell' || !isRunning(row) || owner === undefined || isRunning(owner)) return row
-      return { ...row, status: owner.status === 'killed' ? 'killed' : 'done', endedAt: owner.endedAt ?? at }
+      return withEnd(row, owner.status === 'killed' ? 'killed' : 'done', owner.endedAt ?? at)
     })
   })
 
@@ -267,7 +251,7 @@ const classifyNext = async ($: EngineInterface) => {
   const row = list.find(one => one.kind === 'agent' && one.isClassified !== true)
   if (row === undefined) return
   await upsert($, row.id, found => (found === undefined ? undefined : { ...found, isClassified: true }))
-  const text = [`agent type: ${row.label}`, `task: ${row.purpose}`, row.brief ? `prompt: ${row.brief}` : '', CLASSIFIER_HINTS]
+  const text = [`agent type: ${row.label}`, `task: ${row.purpose}`, row.brief ? `prompt: ${row.brief.slice(0, CLASSIFIER_BRIEF)}` : '', CLASSIFIER_HINTS]
     .filter(Boolean)
     .join('\n')
   let activity: string | undefined
@@ -281,11 +265,31 @@ const classifyNext = async ($: EngineInterface) => {
   )
 }
 
+/**
+ * Forgets what the graphical layout kept for rows that are gone (cleared, or pushed out
+ * by newer ones): their open marks, and the details pane when its row went. A widened pane
+ * is asked back to the list's width, as the Close button would.
+ */
+const forgetDroppedRows = async ($: EngineInterface) => {
+  const ids = new Set(((await read($, dispatches)) ?? []).map(row => row.id))
+  const open = (await read($, expanded)) ?? {}
+  if (Object.keys(open).some(id => !ids.has(id))) {
+    await update($, expanded, marks => Object.fromEntries(Object.entries(marks ?? {}).filter(([id]) => ids.has(id))))
+  }
+  const shown = (await read($, details)) ?? NO_DETAILS
+  if (shown.id === '' || ids.has(shown.id)) return
+  // Only the details read above are closed: a press may have opened another row's meanwhile.
+  await update($, details, current => (current?.id === shown.id ? NO_DETAILS : (current ?? NO_DETAILS)))
+  const isClosed = ((await read($, details)) ?? NO_DETAILS).id === ''
+  if (isClosed && shown.listColumns > 0) await $.ui.open({ id: PANE, title: TITLE, columns: shown.listColumns }).catch(() => undefined)
+}
+
 const tick = async ($: EngineInterface) => {
   const at = await $.clock.now()
   await syncAgents($, at)
   await endOrphanShells($, at)
   await classifyNext($)
+  await forgetDroppedRows($)
   await fitWidth($)
   await syncLimits($).catch(() => undefined)
   const list = (await read($, dispatches)) ?? []
@@ -328,15 +332,19 @@ export const register: Register = on => {
       const columns = Math.max(MIN_COLUMNS, Number(width[1]))
       await $.store.set(COLUMNS_KEY, columns)
       await update($, isSized, () => true)
-      await $.ui.open({ id: PANE, title: TITLE, columns })
+      // With the details open the width asked for is the list's, and closing them returns to it.
+      await update($, details, shown => (shown === undefined || shown.id === '' ? (shown ?? NO_DETAILS) : { ...shown, listColumns: columns }))
+      await openPane($)
       return { text: `Dispatch panel width set to ${columns} columns.` }
     }
     if (arg === 'clear all') {
       await update($, dispatches, () => [])
+      await forgetDroppedRows($)
       return { text: 'Cleared every dispatch, active ones included.' }
     }
     if (arg === 'clear') {
       await update($, dispatches, list => dropFinishedTrees(list ?? [], isRunning))
+      await forgetDroppedRows($)
       return { text: 'Cleared finished dispatches.' }
     }
     await openPane($)
@@ -369,7 +377,12 @@ export const register: Register = on => {
         kind: 'agent',
         label: e.subagentType || 'agent',
         purpose: e.description || firstLine(e.prompt),
-        brief: e.prompt.slice(0, 600),
+        brief: e.prompt.slice(0, MAX_BRIEF),
+        model: spawned.model || row?.model,
+        steps: row?.steps,
+        droppedSteps: row?.droppedSteps,
+        files: row?.files,
+        tokenSamples: row?.tokenSamples,
         activity: row?.activity ?? signalled,
         isClassified: row?.isClassified ?? (signalled === undefined ? undefined : true),
         action: row?.action ?? 'starting',
@@ -380,6 +393,11 @@ export const register: Register = on => {
         outputTokens: row?.outputTokens,
         parentId: e.parentAgentId ?? row?.parentId,
       }))
+      const parentId = e.parentAgentId
+      if (parentId !== undefined) {
+        const title = e.description || firstLine(e.prompt)
+        await upsert($, parentId, row => (row === undefined ? undefined : withStep(row, startedAt, `started "${clipTitle(title)}"`)))
+      }
     }
     return spawned
   })
@@ -390,29 +408,54 @@ export const register: Register = on => {
     const usage = step.usage
     if (agentId !== undefined && usage !== null) {
       const inputTokens = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
+      const at = await $.clock.now()
       await upsert($, agentId, row =>
         row === undefined
           ? undefined
-          : {
-              ...row,
-              inputTokens: (row.inputTokens ?? 0) + inputTokens,
-              outputTokens: (row.outputTokens ?? 0) + usage.output_tokens,
-            },
+          : withTokens(
+              {
+                ...row,
+                model: e.model || row.model,
+                inputTokens: (row.inputTokens ?? 0) + inputTokens,
+                outputTokens: (row.outputTokens ?? 0) + usage.output_tokens,
+              },
+              at,
+              inputTokens + usage.output_tokens,
+            ),
       )
     }
     return step
   })
 
-  /** Each tool call an agent makes is its current action, until the call ends and it thinks again. */
+  /**
+   * Each tool call an agent makes is its current action, until the call ends and it thinks
+   * again. The call is also a step of its log, and a call that read or changed a file adds
+   * that file once the call succeeded.
+   */
   on('tool.call', async ($, e, next) => {
     const agentId = e.agentId
     if (agentId === undefined) return next(e)
-    const action = describeAction(String(e.tool), e as unknown as Record<string, unknown>)
-    const setAction = (label: string) =>
-      upsert($, agentId, row => (row === undefined || !isRunning(row) ? undefined : { ...row, action: label }))
-    await setAction(action)
+    const tool = String(e.tool)
+    const input = e as unknown as Record<string, unknown>
+    const action = describeAction(tool, input)
+    const startedAt = await $.clock.now()
+    // The spawn hook logs an Agent call as `started "..."`, so the call itself is no step. A
+    // woken agent's row still reads as ended until the next tick: its call is logged all the same.
+    const isLogged = tool !== SPAWN_TOOL
+    await upsert($, agentId, row => {
+      if (row === undefined) return undefined
+      const logged = isLogged ? withStep(row, startedAt, action) : row
+      return isRunning(row) ? { ...logged, action } : logged
+    })
     const ran = await next(e)
-    await setAction(THINKING)
+    const outcome = ran.deny !== undefined ? 'denied' : ran.isError ? 'failed' : undefined
+    const touch = outcome === undefined ? fileTouchOf(tool, input, ran.result) : undefined
+    await upsert($, agentId, row => {
+      if (row === undefined) return undefined
+      const marked = outcome === undefined ? row : withOutcome(row, startedAt, action, outcome)
+      const touched = touch === undefined ? marked : withFile(marked, touch)
+      return isRunning(row) ? { ...touched, action: THINKING } : touched
+    })
     return ran
   })
 
@@ -425,7 +468,16 @@ export const register: Register = on => {
     if (taskId !== undefined) {
       const purpose = e.description || shellTitle(e.command)
       await upsert($, taskId, row =>
-        row ?? { id: taskId, kind: 'shell', label: 'bash', purpose, status: 'running', startedAt, parentId: e.agentId },
+        row ?? {
+          id: taskId,
+          kind: 'shell',
+          label: 'bash',
+          purpose,
+          command: e.command.slice(0, MAX_COMMAND),
+          status: 'running',
+          startedAt,
+          parentId: e.agentId,
+        },
       )
     }
     return ran
@@ -438,7 +490,7 @@ export const register: Register = on => {
     if (taskId !== undefined && ran.deny === undefined && !ran.isError) {
       const at = await $.clock.now()
       await upsert($, taskId, row =>
-        row === undefined || !isRunning(row) ? undefined : { ...row, status: 'killed', endedAt: at },
+        row === undefined || !isRunning(row) ? undefined : withEnd(row, 'killed', at),
       )
     }
     return ran
@@ -473,9 +525,7 @@ export const register: Register = on => {
     const liveShells = new Set(inFlight.filter(task => task.type === 'shell').map(task => task.id))
     await update($, dispatches, list =>
       (list ?? []).map(row =>
-        row.kind === 'shell' && isRunning(row) && !liveShells.has(row.id)
-          ? { ...row, status: 'done', endedAt: at }
-          : row,
+        row.kind === 'shell' && isRunning(row) && !liveShells.has(row.id) ? withEnd(row, 'done', at) : row,
       ),
     )
     for (const task of inFlight) {
@@ -486,6 +536,7 @@ export const register: Register = on => {
           kind: 'shell',
           label: 'bash',
           purpose: task.description || shellTitle(task.command ?? ''),
+          command: task.command?.slice(0, MAX_COMMAND),
           status: 'running',
           startedAt: at,
         },
@@ -495,6 +546,8 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    // The terminal draws in character cells; every other surface gets the layout made for pixels.
+    if (e.surface !== 'terminal') return renderGraphical($, e)
     const { Box, Button, Text } = $.ui.resolve(e)
     const list = (await read($, dispatches)) ?? []
     const at = (await read($, now)) ?? 0
@@ -644,7 +697,7 @@ export const register: Register = on => {
           <Box flexDirection="row" gap={1}>
             <Box flexShrink={1}>
               <Text dimColor wrap="truncate-end">
-                {LIMIT_NAMES[limit.kind] ?? limit.kind.replace(/_/g, ' ')}
+                {limitName(limit.kind)}
               </Text>
             </Box>
             <Box flexGrow={1} />

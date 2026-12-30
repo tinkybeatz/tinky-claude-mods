@@ -5,7 +5,7 @@ function hooks. This repository holds several mods, one folder each.
 
 | Mod | What it does |
 | --- | --- |
-| [`dispatch-panel`](dispatch-panel/) | A side panel listing dispatched agents and background shells, with their purpose, input and output tokens and duration, in Active and Finished tabs, coloured by what each agent is doing. |
+| [`dispatch-panel`](dispatch-panel/) | A side panel listing dispatched agents and background shells, with their purpose, input and output tokens and duration, in Active and Finished tabs, coloured by what each agent is doing. In the desktop app, expandable cards and a details pane with each agent's brief, steps, files and tokens. |
 | [`godmode`](godmode/) | An agentic development loop for any project, solo or with others: a PM main thread files tickets and dispatches dev, review, QA, docs and research agents. It follows the project's own rules (merge conditions, QA, tickets, conventions), set up from two questions and a short summary and kept in a plain-language rules file, and asks before risky actions only if you want it to. Its own side pane, one of four ways to show it is on, lists what waits on you, its tickets and its agents. Being tested; expect changes. |
 
 ## Installing on a new machine
@@ -231,6 +231,42 @@ A background shell's row ends when its completion notification arrives, with the
 that notification reports (done, failed or killed), including shells an agent started.
 
 Known limit: workflow agents are not listed.
+
+
+### In the desktop app
+
+Where the pane is drawn with pixels instead of terminal cells (the Claude desktop app, and
+the VS Code and mobile surfaces through the same code), the panel has a second layout.
+The terminal layout is unchanged.
+
+- **The list.** One card per agent or shell the main thread started, with its title, what
+  it is doing now, and one line of duration, model, tokens in and out, and how many agents
+  and shells are inside it. Click the title to expand the card into the tree of everything
+  it started, at any depth. Click a row of the tree for a short drawer: what it is doing
+  now, its last two steps, and **Open full details**. The Active and Finished tabs and the
+  usage-limit footer are kept.
+- **The details.** The card's **Details** button, or a drawer's **Open full details**,
+  opens a second region: the path from the main thread, the title, chips (status,
+  duration, model, activity, tokens), what it is doing now, then sections that open and
+  close: the brief it was given, the agents and shells it started (each opens its own
+  details), its step log, the files it read, edited or created, and its tokens per minute
+  with totals. A card of the list shows every section, and its totals add what everything
+  it started used. A shell shows its command and its steps.
+- **Width.** Opening the details asks the app to widen the pane toward the conversation,
+  the list keeping its width, and closing asks the width back. Where the app does not
+  grant it, the details take the list's place and the button reads **Back**.
+- **Minimized.** As a widget the pane shows one line, the active and finished counts.
+
+To draw this, the panel keeps more of each agent: its brief (the first 2,000 characters
+of its prompt), its last 30 steps, up to 40 files its tool calls touched, its tokens per
+minute for the last 30 minutes with a request, and its model. A shell keeps the first 600
+characters of its command.
+
+The desktop elements take no pixel sizes for spacing, so the design's scale of 4, 8, 12,
+16 and 24 is mapped to the app's own five spacing steps, in
+[`dispatch-panel/hooks/desktop-theme.ts`](dispatch-panel/hooks/desktop-theme.ts). Text
+and accent colours follow the app's theme; activity colours are mid-tones that read on
+light and dark.
 
 ## Developing
 
