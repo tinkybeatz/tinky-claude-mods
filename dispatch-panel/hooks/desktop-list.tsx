@@ -135,7 +135,7 @@ const cardHeader = (kit: Kit, view: ListView, handlers: Handlers, row: Dispatch,
         </Button>
       </Box>
       {textButton(kit, `details-${row.id}`, detailsLabel(row), DETAILS, handlers.openDetails(row.id))}
-      {marker(kit, view.expanded[row.id] === true)}
+      {marker(kit, `mark-${row.id}`, `${view.expanded[row.id] === true ? 'Collapse' : 'Expand'} ${title}`, view.expanded[row.id] === true, handlers.toggle(row.id))}
     </Box>,
     inset(
       kit,

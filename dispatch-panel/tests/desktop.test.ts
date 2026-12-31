@@ -171,6 +171,24 @@ test('the details of a shell show its command, and no files or tokens', async ($
   for (const name of ['started', 'files', 'tokens']) expect(await pane.find({ key: `section-${name}` })).toBeUndefined()
 })
 
+test('the mark of a card and of a section opens and closes it, as its title does', async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  const pane = await mountDesktop($)
+
+  await pane.press({ key: `mark-${MASTER}` })
+  expect(await pane.find({ key: `toggle-${CHILD}` })).toBeDefined()
+  await pane.press({ key: `mark-${MASTER}` })
+  expect(await pane.find({ key: `toggle-${CHILD}` })).toBeUndefined()
+
+  await pane.press({ key: `details-${MASTER}` })
+  expect(await pane.find({ text: MASTER_BRIEF })).toBeDefined()
+  await pane.press({ key: 'mark-brief' })
+  expect(await pane.find({ text: MASTER_BRIEF })).toBeUndefined()
+  await pane.press({ key: 'mark-brief' })
+  expect(await pane.find({ text: MASTER_BRIEF })).toBeDefined()
+})
+
 test('a section header hides and shows its body', async ($, on) => {
   world(on)
   await checkoutFix($)

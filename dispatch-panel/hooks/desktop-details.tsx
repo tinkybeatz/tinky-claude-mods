@@ -238,7 +238,7 @@ const sectionCard = (kit: Kit, model: DetailsModel, handlers: Handlers, section:
           </Button>
         </Box>
         {section.count !== '' && mutedLine(kit, section.count)}
-        {marker(kit, isOpen)}
+        {marker(kit, `mark-${section.key}`, `${isOpen ? 'Collapse' : 'Expand'} ${section.title}`, isOpen, handlers.toggleSection(section.key))}
       </Box>
       {isOpen && section.body()}
     </Box>

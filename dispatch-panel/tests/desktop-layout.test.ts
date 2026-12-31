@@ -194,7 +194,7 @@ test('in the details every card starts its title and its body at one edge, the s
 
 test('every header that opens and closes ends with the same marker, in a slot of one width', async ($, on) => {
   const markers = (root: Node) =>
-    everyNode(root).flatMap(({ node, around }) => (node.type === 'Text' && ['+', '−'].includes(`${String(node.children[0])}`) ? [around.at(-1)] : []))
+    everyNode(root).flatMap(({ node, around }) => (node.type === 'Text' && ['+', '−'].includes(`${String(node.children[0])}`) ? [around.at(-2)] : []))
   const list = markers(await rootOf(await openCard($, on)))
 
   expect(list).toHaveLength(1)
@@ -204,7 +204,7 @@ test('every header that opens and closes ends with the same marker, in a slot of
 test('a section header and its markers read the same in every card of the details', async ($, on) => {
   const root = await rootOf(await detailsAlone($, on))
   const slots = everyNode(root).flatMap(({ node, around }) =>
-    node.type === 'Text' && ['+', '−'].includes(`${String(node.children[0])}`) ? [JSON.stringify(around.at(-1)?.props)] : [],
+    node.type === 'Text' && ['+', '−'].includes(`${String(node.children[0])}`) ? [JSON.stringify(around.at(-2)?.props)] : [],
   )
 
   expect(slots).toHaveLength(5)

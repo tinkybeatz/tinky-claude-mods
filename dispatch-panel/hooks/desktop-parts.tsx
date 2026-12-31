@@ -65,10 +65,16 @@ export const textButton = ({ Button, Text }: Kit, key: string, label: string, te
   </Button>
 )
 
-/** The mark of a header that opens and closes, in a slot of one width so nothing beside it moves when it flips. */
-export const marker = ({ Box, Text }: Kit, isOpen: boolean) => (
+/**
+ * The mark of a header that opens and closes, in a slot of one width so nothing beside it
+ * moves when it flips. It is a control of its own, doing what the header's title does: a
+ * person presses the mark at least as readily as the title.
+ */
+export const marker = ({ Box, Text, Button }: Kit, key: string, label: string, isOpen: boolean, onPress: () => unknown) => (
   <Box minWidth={COLUMNS.marker} justifyContent="center" flexShrink={0}>
-    <Text color={COLOR.muted}>{markerOf(isOpen)}</Text>
+    <Button key={key} plain label={label} onPress={onPress}>
+      <Text color={COLOR.muted}>{markerOf(isOpen)}</Text>
+    </Button>
   </Box>
 )
 
