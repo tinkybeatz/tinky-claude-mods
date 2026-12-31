@@ -240,21 +240,25 @@ the VS Code and mobile surfaces through the same code), the panel has a second l
 The terminal layout is unchanged.
 
 - **The list.** One card per agent or shell the main thread started, with its title, what
-  it is doing now, and one line of duration, model, tokens in and out, and how many agents
-  and shells are inside it. Click the title to expand the card into the tree of everything
-  it started, at any depth. Click a row of the tree for a short drawer: what it is doing
-  now, its last two steps, and **Open full details**. The Active and Finished tabs and the
-  usage-limit footer are kept.
-- **The details.** The card's **Details** button, or a drawer's **Open full details**,
-  opens a second region: the path from the main thread, the title, chips (status,
-  duration, model, activity, tokens), what it is doing now, then sections that open and
-  close: the brief it was given, the agents and shells it started (each opens its own
-  details), its step log, the files it read, edited or created, and its tokens per minute
-  with totals. A card of the list shows every section, and its totals add what everything
+  it is doing now, and one line of duration, model (by its family name, `Opus`), tokens in
+  and out, and how many agents and shells are inside it. Click the title to expand the
+  card into the tree of everything it started, at any depth; a `+` or `−` at the end of the
+  title's row says which way it is. Click a row of the tree for a short drawer: what it is
+  doing now, its last two steps, and **Open full details**. The Active and Finished tabs
+  are kept, and the usage-limit rows sit at the bottom of the pane while the cards fit
+  above them. A list longer than the pane scrolls as a whole, the usage rows with it: the
+  desktop app has no region that scrolls by itself.
+- **The details.** The card's **Details**, or a drawer's **Open full details**, opens a
+  second region: the path from the main thread, the title, chips (status, duration, model,
+  activity, tokens), what it is doing now, then sections that open and close: the brief it
+  was given, the agents and shells it started (each opens its own details), its step log,
+  the files it read, edited or created, and its tokens per minute with totals. The brief
+  is drawn as markdown; one longer than 320 characters opens as its first lines, with
+  **Show all**. A card of the list shows every section, and its totals add what everything
   it started used. A shell shows its command and its steps.
 - **Width.** Opening the details asks the app to widen the pane toward the conversation,
   the list keeping its width, and closing asks the width back. Where the app does not
-  grant it, the details take the list's place and the button reads **Back**.
+  grant it, the details take the list's place and the control reads **Back**.
 - **Minimized.** As a widget the pane shows one line, the active and finished counts.
 
 To draw this, the panel keeps more of each agent: its brief (the first 2,000 characters
@@ -262,11 +266,15 @@ of its prompt), its last 30 steps, up to 40 files its tool calls touched, its to
 minute for the last 30 minutes with a request, and its model. A shell keeps the first 600
 characters of its command.
 
-The desktop elements take no pixel sizes for spacing, so the design's scale of 4, 8, 12,
-16 and 24 is mapped to the app's own five spacing steps, in
-[`dispatch-panel/hooks/desktop-theme.ts`](dispatch-panel/hooks/desktop-theme.ts). Text
-and accent colours follow the app's theme; activity colours are mid-tones that read on
-light and dark.
+The desktop elements take no pixel sizes, and the app sizes a spacing step differently as
+a gap and as a padding. What each step, border, text size and button measures there is
+kept in one table,
+[`dispatch-panel/hooks/surface-metrics.ts`](dispatch-panel/hooks/surface-metrics.ts), and
+[`dispatch-panel/hooks/desktop-theme.ts`](dispatch-panel/hooks/desktop-theme.ts) looks the
+design's 4, 8, 12 and 16 up in it. [`docs/ui-work.md`](docs/ui-work.md) says where the
+figures come from, how to refresh them, and how to preview the layout without the app.
+Text and accent colours follow the app's theme; activity colours are mid-tones that read
+on light and dark.
 
 ## Developing
 

@@ -18,6 +18,10 @@ const META_JOIN = ' · '
 const SHOWN_PATH_SEGMENTS = 3
 /** A drawer is a glance: the full log is one press away, in the details. */
 const DRAWER_STEPS = 2
+/** A brief longer than this opens cut short: it can run to 2,000 characters, and the sections under it matter as much. */
+export const BRIEF_PREVIEW = 320
+const CUT_MARK = ' …'
+const MODEL_PREFIX = 'claude-'
 
 export const titleOf = (row: Dispatch) => row.purpose || row.label
 
@@ -40,6 +44,16 @@ export const tagOf = (row: Dispatch) => (isShell(row) ? SHELL_TAG : activityTag(
 export const durationOf = (row: Dispatch, at: number) =>
   formatDuration((row.endedAt ?? Math.max(at, row.startedAt)) - row.startedAt)
 
+/**
+ * A model's family name, as people say it: `claude-opus-5-6` reads `Opus`. An id that is
+ * not one of the vendor's own is shown as it is.
+ */
+export const modelName = (model: string | undefined) => {
+  if (model === undefined || !model.startsWith(MODEL_PREFIX)) return model
+  const family = model.slice(MODEL_PREFIX.length).split('-').find(part => /^[a-z]+$/i.test(part))
+  return family === undefined ? model : `${family.charAt(0).toUpperCase()}${family.slice(1)}`
+}
+
 const tokenParts = (row: Dispatch) => [
   row.inputTokens === undefined ? undefined : `${formatCount(row.inputTokens)} in`,
   row.outputTokens === undefined ? undefined : `${formatCount(row.outputTokens)} out`,
@@ -50,10 +64,10 @@ const known = (parts: readonly (string | undefined)[]) =>
 
 /** A card's third line; a part the row does not know (a shell's model, its tokens) is left out. */
 export const metaOf = (row: Dispatch, at: number, insideCount: number) =>
-  known([durationOf(row, at), row.model, ...tokenParts(row), `${insideCount} inside`]).join(META_JOIN)
+  known([durationOf(row, at), modelName(row.model), ...tokenParts(row), `${insideCount} inside`]).join(META_JOIN)
 
 export const chipsOf = (row: Dispatch, at: number) =>
-  known([statusWord(row), durationOf(row, at), row.model, tagOf(row), ...tokenParts(row)])
+  known([statusWord(row), durationOf(row, at), modelName(row.model), tagOf(row), ...tokenParts(row)])
 
 /** The titles of the rows that led to a row, outermost first, behind the main thread. */
 export const pathOf = (row: Dispatch, rows: readonly Dispatch[]) => {
@@ -67,6 +81,18 @@ export const pathOf = (row: Dispatch, rows: readonly Dispatch[]) => {
     parent = parent.parentId === undefined ? undefined : byId.get(parent.parentId)
   }
   return [PATH_ROOT, ...titles].join(PATH_JOIN)
+}
+
+export const isLongBrief = (brief: string) => brief.length > BRIEF_PREVIEW
+
+/** The start of a long brief, cut at the end of a line or a word so no word or code span is left half shown. */
+export const briefPreview = (brief: string) => {
+  if (!isLongBrief(brief)) return brief
+  const head = brief.slice(0, BRIEF_PREVIEW)
+  const lineEnd = head.lastIndexOf('\n')
+  const wordEnd = head.lastIndexOf(' ')
+  const cut = lineEnd > BRIEF_PREVIEW / 2 ? lineEnd : wordEnd
+  return `${(cut > 0 ? head.slice(0, cut) : head).trimEnd()}${CUT_MARK}`
 }
 
 export const newestFirst = (steps: readonly DispatchStep[] | undefined) => [...(steps ?? [])].reverse()

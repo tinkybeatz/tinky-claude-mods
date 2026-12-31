@@ -18,6 +18,9 @@ const PLACEMENT_WIDGET = 'widget'
 /** Narrower than this beside the list, the details are unreadable, so they take the list's place. */
 const MIN_DETAILS_COLUMNS = 30
 const CLOSE_LABEL = { split: 'Close', replace: 'Back' } as const
+/** Above the prompt a pane is as tall as its tree, so there is no height to fill; the same holds for a minimized one. */
+const SEATS_WITHOUT_HEIGHT: ReadonlySet<string> = new Set(['inline', PLACEMENT_WIDGET])
+const NO_BRIEF = ''
 
 // The atoms are made here, not imported: the validator follows a read or an update only to an atom of the same file.
 const dispatches = atom({ plugin: 'dispatch-panel', key: 'dispatches' } as const, [] as Dispatch[])
@@ -27,6 +30,7 @@ const limits = atom({ plugin: 'dispatch-panel', key: 'limits' } as const, [] as 
 const expanded = atom({ plugin: 'dispatch-panel', key: 'expanded' } as const, {} as Record<string, boolean>)
 const details = atom({ plugin: 'dispatch-panel', key: 'details' } as const, NO_DETAILS)
 const sections = atom({ plugin: 'dispatch-panel', key: 'sections' } as const, DEFAULT_SECTIONS)
+const wholeBrief = atom({ plugin: 'dispatch-panel', key: 'wholeBrief' } as const, NO_BRIEF)
 
 /**
  * A surface's pane widths as last drawn: `list` with the details closed, `widened` with
@@ -97,6 +101,8 @@ function handlersFor($: EngineInterface, surface: string): Handlers {
     openDetails: id => () => openDetails($, surface, id),
     closeDetails: () => closeDetails($),
     toggleSection: (section: DetailsSection) => () => update($, sections, open => flip(open ?? DEFAULT_SECTIONS, section)),
+    // One id, not a set: another row's brief opens cut short again, as a brief does the first time.
+    toggleBrief: id => () => update($, wholeBrief, shown => (shown === id ? NO_BRIEF : id)),
   }
 }
 
@@ -114,6 +120,8 @@ export async function renderGraphical($: EngineInterface, e: GraphicalPaneInput)
   if (placement === PLACEMENT_WIDGET) return drawGlance(kit, masters)
 
   const columns = e.props.bodyColumns
+  // The body's height in text lines: the one height a tree can be told to fill.
+  const paneRows = SEATS_WITHOUT_HEIGHT.has(placement) ? undefined : e.props.scroll.bodyRows
   rememberWidth(e.surface, open.id !== '', columns)
   const handlers = handlersFor($, e.surface)
   const shown = rows.find(row => row.id === open.id)
@@ -126,7 +134,7 @@ export async function renderGraphical($: EngineInterface, e: GraphicalPaneInput)
     expanded: (await read($, expanded)) ?? {},
     detailsId: shown?.id ?? '',
   }
-  if (shown === undefined) return drawList(kit, view, handlers)
+  if (shown === undefined) return drawList(kit, { ...view, rows: paneRows }, handlers)
 
   const isBesideList = isSplit(open, columns)
   const { Box } = kit
@@ -139,13 +147,15 @@ export async function renderGraphical($: EngineInterface, e: GraphicalPaneInput)
       isMaster: masters.tree.rootIdOf(shown) === shown.id,
       inside: descendantsOf(masters.tree, shown.id),
       sections: (await read($, sections)) ?? DEFAULT_SECTIONS,
+      isBriefWhole: ((await read($, wholeBrief)) ?? NO_BRIEF) === shown.id,
       closeLabel: isBesideList ? CLOSE_LABEL.split : CLOSE_LABEL.replace,
     },
     handlers,
   )
   if (!isBesideList) return pane
   return (
-    <Box flexDirection="row" alignItems="flex-start">
+    // Stretched, so the list is as tall as the pane and its footer sits at the bottom beside details of any length.
+    <Box flexDirection="row" alignItems="stretch" {...(paneRows === undefined ? {} : { minHeight: paneRows })}>
       {pane}
       {drawList(kit, { ...view, columns: open.listColumns }, handlers)}
     </Box>

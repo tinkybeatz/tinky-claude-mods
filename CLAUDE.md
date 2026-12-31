@@ -12,5 +12,7 @@ and how to load them.
 - Before calling a change done, run `claude plugin validate`, `claude plugin test`
   and `tsc -p` in the mod's folder.
 - Bump a mod's `version` in its `plugin.json` when its behaviour changes.
+- Before changing what a mod draws on the desktop, read `docs/ui-work.md`: what each
+  element really measures there, the preview, and the checklist.
 
 Gotchas and the reasons behind them: @.claude/rules/knowledge.md

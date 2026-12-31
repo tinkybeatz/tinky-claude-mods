@@ -1,6 +1,10 @@
 # Type declarations the engine lays beside a mod each time it loads it
 .claude-plugin/types/
 */.claude-plugin/types/
+tools/*/.claude-plugin/types/
+
+# Pages and pictures the preview writes
+tools/ui-preview/out/
 
 node_modules/
 .DS_Store

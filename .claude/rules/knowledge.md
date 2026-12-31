@@ -508,3 +508,43 @@ Learned while giving `dispatch-panel` a layout for the desktop app (1.6.0, 2026-
   types** when many MCP tools are connected ("Type instantiation is excessively deep"):
   at `on('tool.call', { tool: 'Bash' }, ...)` and at the first `$.tool.call` of the
   tests. The same code on the same types passes with TypeScript 5.9.3.
+
+Learned while rebuilding `dispatch-panel`'s desktop layout after seeing it in the app (1.6.1,
+2026-12-30). `docs/ui-work.md` has the full account. These correct three entries of the
+section above: the step mapping, "no radius value", and "the desktop draws its native
+button whatever `plain` says".
+
+- **The desktop app's own code says what an element measures.** Its web bundle
+  (`ion-dist.asar` in the app's `Resources`) holds the renderer that turns a tree into DOM
+  and the stylesheet with the `--cds-*` tokens. Extract it with `npx @electron/asar
+  extract` and search for a prop name. Read for app 20.10192.1; kept as data in
+  `dispatch-panel/hooks/surface-metrics.ts`.
+- **A step name is two sizes on the desktop.** As a padding `xs` to `xl` are 6, 8, 12, 16
+  and 24px; as a gap or a margin they are 8, 12, 16, 28 and 40px. Mapping the design's 16
+  to `lg` gave 28px gaps.
+- **A Box with a border gets a padding of 12px by 16px unless it sets one.** A card that
+  padded its children instead was padded twice. Set `padding` on every Box with a border.
+- **Only a border rounds a Box.** `round` is 12px, any other border style 8px, and a fill
+  on a Box with no border is square. A rounded fill is a Box with a border in `#00000000`.
+- **A number is `ch` across and half a text line down**, and a fraction is accepted by
+  every engine from 2.1.323: `0.4` is 4px down a column, under the scale's smallest gap.
+- **A `plain` Button is one text line tall** (20px, 6px sides, 6px corners); any other is a
+  28px control. Its text never wraps: it is cut with an ellipsis. Text meant to start
+  under a plain Button's label is inset by `xs` as a padding.
+- **A percentage height does nothing in a pane.** The body is as tall as its tree up to a
+  maximum. `minHeight={e.props.scroll.bodyRows}` fills it, to within one line.
+- **Nothing scrolls inside a pane on the desktop.** `overflowY="scroll"` is in the 2.1.357
+  types, marked "Terminal only for now", and the desktop app does not read it. Engines
+  before 2.1.357 refuse a tree that carries it, or `Text`'s `maxLines`, and the pane draws
+  nothing. Run the tests on the oldest engine binary (`~/.local/share/claude/versions/`)
+  before using a prop the newest types added.
+- **A mounted pane reads back as plain data.** `pane.find({ type: 'Box' })` gives the root
+  with its `props` and nested `children`, so a test can walk the tree and check rules of
+  layout; `console.log` in a test reaches the output of `claude plugin test`, which is how
+  the preview tool gets its trees.
+- **`claude -p` lays no types, and a second mod of one name does not load.** A one-shot
+  session does not write `.claude-plugin/types/`, and a `--plugin-dir` copy of a mod that
+  `CLAUDE_CODE_PLUGIN_DIRS` already names is skipped.
+- **An agent's shell cannot capture the screen** until the program that hosts it has the
+  macOS Screen Recording permission: `screencapture -l` answers "could not create image
+  from window".

@@ -1,0 +1,6 @@
+{
+  "name": "ui-ruler",
+  "version": "0.1.0",
+  "description": "A development pane that draws every spacing step, border, text size and button with labels, to measure what a surface really draws",
+  "author": { "name": "Gael Delouis" }
+}

@@ -1,106 +1,25 @@
-import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
-import type { Engine } from 'claude-code/testing'
+import { expect, test } from 'claude-code/testing'
 
 import { MAX_STEPS } from '../hooks/record'
-
-const MASTER = 'Fix the checkout rounding bug'
-const CHILD = 'Write the failing test'
-const LONER = 'Find every rounding call site'
-const SHELL_ID = 'shell-watch'
-const SHELL_TITLE = 'Watch the cart tests'
-const SHELL_COMMAND = 'pnpm vitest --watch cart'
-const MASTER_BRIEF = 'Totals on the checkout page are off by one cent for some carts.'
-const LIST_COLUMNS = 40
-const WIDE_COLUMNS = 100
-
-const paneProps = (bodyColumns: number) => ({
-  title: 'Dispatched',
-  isFocused: false,
-  bodyColumns,
-  placement: 'dock' as const,
-  scroll: { offset: 0, bodyRows: 30 },
-  view: {},
-})
-
-const mountDesktop = ($: Engine, bodyColumns = LIST_COLUMNS) =>
-  $.ui.mount({
-    plugin: 'dispatch-panel',
-    surface: 'desktop',
-    component: 'Pane',
-    requestId: 'dispatches',
-    props: paneProps(bodyColumns),
-  })
-
-/** What sits beneath the plugin: a clock, agents named after their description, tool calls that succeed. */
-const world = (on: On, openPane: () => unknown = () => ({ value: { isPlaced: true } })) => {
-  const widths: (number | undefined)[] = []
-  mock.clock(on, { now: 1_000_000 })
-  on('classic.Stop', () => ({}))
-  on('ui.open', (_$, e) => {
-    widths.push(e.columns)
-    return openPane() as never
-  })
-  on('agent.spawn', (_$, e) => ({ model: 'test-model', agentId: e.description }))
-  on('tool.call', (_$, e) => {
-    if (e.tool !== 'Bash' || e.run_in_background !== true) return { result: {} }
-    return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: SHELL_ID } }
-  })
-  on('turn.step', async function* (_$, e) {
-    return {
-      turnId: e.turnId,
-      index: e.index,
-      answer: '',
-      toolUses: [],
-      stopReason: 'end_turn',
-      usage: { model: 'test-model', input_tokens: 800, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 200 },
-    }
-  })
-  return widths
-}
-
-const spawn = ($: Engine, description: string, prompt: string, parentAgentId?: string) =>
-  $.agent.spawn({
-    tool_use_id: `spawn ${description}`,
-    prompt,
-    description,
-    subagentType: 'general-purpose',
-    provider: { plugin: 'core', tier: 'user' },
-    parentModel: 'test-model',
-    background: true,
-    fork: false,
-    parentAgentId,
-  })
-
-const readFile = ($: Engine, agentId: string, path: string) =>
-  $.tool.call({ tool: 'Read', tool_use_id: `${agentId} reads ${path}`, file_path: path, agentId })
-
-const startShell = ($: Engine, agentId?: string) =>
-  $.tool.call({
-    tool: 'Bash',
-    tool_use_id: `${agentId ?? 'main'} starts the shell`,
-    command: SHELL_COMMAND,
-    description: SHELL_TITLE,
-    run_in_background: true,
-    agentId,
-  })
-
-/** A master that started two agents, one of which read a file, edited another and left a shell running. */
-const checkoutFix = async ($: Engine) => {
-  await spawn($, MASTER, MASTER_BRIEF)
-  await spawn($, LONER, 'List every place a money amount is rounded.', MASTER)
-  await spawn($, CHILD, 'Write one test that fails today.', MASTER)
-  await readFile($, CHILD, 'cart/totals.ts')
-  await $.tool.call({
-    tool: 'Edit',
-    tool_use_id: 'use-edit',
-    file_path: 'cart/__tests__/totals.test.ts',
-    old_string: 'a',
-    new_string: 'b',
-    agentId: CHILD,
-  })
-  await startShell($, CHILD)
-}
+import {
+  CHILD,
+  LIST_COLUMNS,
+  LONER,
+  MASTER,
+  MASTER_BRIEF,
+  MODEL,
+  SHELL_COMMAND,
+  SHELL_ID,
+  SHELL_TITLE,
+  WIDE_COLUMNS,
+  checkoutFix,
+  mountDesktop,
+  paneProps,
+  readFile,
+  spawn,
+  startShell,
+  world,
+} from './desktop-world'
 
 test('the pane draws the terminal layout on the terminal and the graphical one on the desktop', async ($, on) => {
   world(on)
@@ -185,7 +104,7 @@ const SECTION_KEYS = ['brief', 'started', 'activity', 'files', 'tokens'].map(nam
 test('the details of a master show all five sections and what everything it started used', async ($, on) => {
   world(on)
   await checkoutFix($)
-  const stream = $.turn.step({ turnId: 'turn-1', index: 0, model: 'test-model', messageCount: 3, agentId: CHILD })
+  const stream = $.turn.step({ turnId: 'turn-1', index: 0, model: MODEL, messageCount: 3, agentId: CHILD })
   for await (const _chunk of stream) {
     // drain the step
   }
@@ -195,7 +114,7 @@ test('the details of a master show all five sections and what everything it star
 
   for (const key of SECTION_KEYS) expect(await pane.find({ key })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: 'Main thread' })).toBeDefined()
-  expect(await pane.find({ type: 'Text', text: MASTER_BRIEF })).toBeDefined()
+  expect(await pane.find({ type: 'Markdown', text: MASTER_BRIEF })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: `started "${CHILD}"` })).toBeDefined()
 
   expect(await pane.find({ text: 'Used by everything it started' })).toBeUndefined()

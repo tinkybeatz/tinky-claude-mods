@@ -2,9 +2,11 @@ import type { RenderElement } from 'claude-code'
 
 import type { DetailsSection, Dispatch, FileTouch } from '../types'
 import {
+  briefPreview,
   chipsOf,
   doingNow,
   hasFailed,
+  isLongBrief,
   isShell,
   newestFirst,
   pathOf,
@@ -14,10 +16,10 @@ import {
   titleOf,
   tokensInside,
 } from './desktop-model'
-import { dot, stepLine } from './desktop-parts'
+import { dot, inset, marker, stepLine, textButton } from './desktop-parts'
 import type { Handlers } from './desktop-parts'
-import { TOKEN_CHART, tokenChartSvg, tokenChartWidth } from './desktop-svg'
-import { BORDER, COLOR, COLUMNS, SPACE, chevronOf } from './desktop-theme'
+import { tokenChartSvg } from './desktop-svg'
+import { CARD, COLOR, COLUMNS, FLEXES, GAP, PAD, SHAPE } from './desktop-theme'
 import type { Kit } from './desktop-theme'
 import { formatCount } from './format'
 import type { Descendant } from './tree'
@@ -34,6 +36,8 @@ export type DetailsModel = {
   /** Everything the row started, at any depth. */
   inside: readonly Descendant[]
   sections: Readonly<Record<DetailsSection, boolean>>
+  /** True once the person asked for the whole of this row's brief; a long one opens cut short. */
+  isBriefWhole: boolean
   /** `Close` beside the list; `Back` when the details took the list's place. */
   closeLabel: string
 }
@@ -51,6 +55,7 @@ const NO_STEPS = 'Nothing logged yet'
 const NO_BRIEF = 'No brief was recorded'
 const NO_TOKENS = 'No request has finished yet'
 const TOKEN_CHART_ALT = 'Tokens used in each minute that had a request, oldest first'
+const BRIEF_TOGGLE = { whole: 'Show less', cut: 'Show all' } as const
 
 const mutedLine = ({ Text }: Kit, text: string) => (
   <Text size="footnote" color={COLOR.muted}>
@@ -58,33 +63,55 @@ const mutedLine = ({ Text }: Kit, text: string) => (
   </Text>
 )
 
-const briefBody = ({ Text }: Kit, row: Dispatch) => () =>
-  isShell(row) ? (
-    <Text mono size="footnote" color={COLOR.text}>
-      {row.command ?? row.purpose}
-    </Text>
-  ) : (
-    <Text color={COLOR.text}>{row.brief ?? NO_BRIEF}</Text>
+/**
+ * A brief is written as markdown, so it is drawn as markdown. A long one opens as its
+ * first lines with the way to the rest: it can fill the pane, and the sections under it
+ * would start below the fold.
+ */
+const briefBody = (kit: Kit, model: DetailsModel, handlers: Handlers) => () => {
+  const { Box, Text, Markdown } = kit
+  const { row } = model
+  if (isShell(row)) {
+    return inset(
+      kit,
+      <Text mono size="footnote" color={COLOR.text}>
+        {row.command ?? row.purpose}
+      </Text>,
+    )
+  }
+  const brief = row.brief ?? NO_BRIEF
+  if (!isLongBrief(brief)) return inset(kit, <Markdown text={brief} />)
+  const toggle = model.isBriefWhole ? BRIEF_TOGGLE.whole : BRIEF_TOGGLE.cut
+  return (
+    <Box flexDirection="column" gap={GAP[8]}>
+      {inset(kit, <Markdown text={model.isBriefWhole ? brief : briefPreview(brief)} />)}
+      <Box flexDirection="row">{textButton(kit, 'brief-whole', `${toggle} of the brief`, toggle, handlers.toggleBrief(row.id))}</Box>
+    </Box>
   )
+}
 
 const startedRow = (kit: Kit, handlers: Handlers, row: Dispatch) => {
-  const { Box, Button } = kit
+  const { Box, Text, Button } = kit
   return (
-    <Box key={row.id} flexDirection="row" alignItems="center" gap={SPACE[8]} padding={SPACE[8]} backgroundColor={COLOR.fill}>
+    <Box key={row.id} flexDirection="row" alignItems="center" gap={GAP[8]} padding={PAD[8]} {...SHAPE} backgroundColor={COLOR.fill}>
       {dot(kit, row)}
-      <Box flexGrow={1} flexShrink={1}>
+      <Box flexDirection="row" {...FLEXES}>
         <Button key={`started-${row.id}`} plain label={titleOf(row)} onPress={handlers.openDetails(row.id)} />
       </Box>
-      <Box flexShrink={0}>{mutedLine(kit, doingNow(row))}</Box>
+      <Box flexShrink={1} minWidth={0}>
+        <Text size="footnote" color={COLOR.muted} wrap="truncate-end">
+          {doingNow(row)}
+        </Text>
+      </Box>
     </Box>
   )
 }
 
 const startedBody = (kit: Kit, model: DetailsModel, handlers: Handlers) => () => {
   const { Box } = kit
-  if (model.inside.length === 0) return mutedLine(kit, 'Nothing yet')
+  if (model.inside.length === 0) return inset(kit, mutedLine(kit, 'Nothing yet'))
   return (
-    <Box flexDirection="column" gap={SPACE[4]}>
+    <Box flexDirection="column" gap={GAP[4]}>
       {model.inside.map(({ row }) => startedRow(kit, handlers, row))}
     </Box>
   )
@@ -94,23 +121,24 @@ const activityBody = (kit: Kit, row: Dispatch) => () => {
   const { Box } = kit
   const dropped = row.droppedSteps ?? 0
   const steps = newestFirst(row.steps)
-  return (
-    <Box flexDirection="column" gap={SPACE[4]}>
+  return inset(
+    kit,
+    <Box flexDirection="column" gap={GAP[4]}>
       {steps.length === 0 && mutedLine(kit, NO_STEPS)}
       {steps.map(step => stepLine(kit, row, step))}
       {dropped > 0 && mutedLine(kit, `${plural(dropped, 'earlier step')} not kept`)}
-    </Box>
+    </Box>,
   )
 }
 
 const fileLine = ({ Box, Text }: Kit, file: FileTouch) => (
-  <Box flexDirection="row" gap={SPACE[8]}>
+  <Box flexDirection="row" gap={GAP[8]}>
     <Box minWidth={COLUMNS.fileKind} flexShrink={0}>
       <Text mono size="footnote" color={COLOR.muted}>
         {file.kind}
       </Text>
     </Box>
-    <Box flexShrink={1}>
+    <Box flexShrink={1} minWidth={0}>
       <Text mono size="footnote" color={COLOR.text}>
         {shortPath(file.path)}
       </Text>
@@ -122,17 +150,18 @@ const filesBody = (kit: Kit, row: Dispatch) => () => {
   const { Box } = kit
   const files = row.files ?? []
   const dropped = row.droppedFiles ?? 0
-  return (
-    <Box flexDirection="column" gap={SPACE[4]}>
+  return inset(
+    kit,
+    <Box flexDirection="column" gap={GAP[4]}>
       {files.length === 0 && mutedLine(kit, NO_FILES)}
       {files.map(file => fileLine(kit, file))}
       {dropped > 0 && mutedLine(kit, `${plural(dropped, 'earlier file')} not kept`)}
-    </Box>
+    </Box>,
   )
 }
 
 const tokenLine = ({ Box, Text }: Kit, name: string, tokens: number) => (
-  <Box flexDirection="row" justifyContent="space-between" gap={SPACE[8]}>
+  <Box flexDirection="row" justifyContent="space-between" gap={GAP[8]}>
     <Text size="footnote" color={COLOR.muted}>
       {name}
     </Text>
@@ -142,25 +171,30 @@ const tokenLine = ({ Box, Text }: Kit, name: string, tokens: number) => (
   </Box>
 )
 
+/**
+ * The chart is given no size: it then takes its drawing's own, and the surface narrows it
+ * to the section when thirty minutes of bars are wider than the pane.
+ */
 const tokenChart = (kit: Kit, row: Dispatch) => {
   const { Svg } = kit
   const values = (row.tokenSamples ?? []).map(sample => sample.tokens)
   if (values.length === 0) return mutedLine(kit, NO_TOKENS)
-  return <Svg source={tokenChartSvg(values)} alt={TOKEN_CHART_ALT} width={tokenChartWidth(values.length)} height={TOKEN_CHART.height} />
+  return <Svg source={tokenChartSvg(values)} alt={TOKEN_CHART_ALT} />
 }
 
 const tokensBody = (kit: Kit, model: DetailsModel) => () => {
   const { Box } = kit
   const { row } = model
-  return (
-    <Box flexDirection="column" gap={SPACE[8]}>
+  return inset(
+    kit,
+    <Box flexDirection="column" gap={GAP[8]}>
       <Box flexDirection="row">{tokenChart(kit, row)}</Box>
-      <Box flexDirection="column" gap={SPACE[4]}>
+      <Box flexDirection="column" gap={GAP[4]}>
         {tokenLine(kit, 'Input, all requests added up', row.inputTokens ?? 0)}
         {tokenLine(kit, 'Output', row.outputTokens ?? 0)}
         {model.isMaster && tokenLine(kit, 'Used by everything it started', tokensInside(model.inside))}
       </Box>
-    </Box>
+    </Box>,
   )
 }
 
@@ -172,7 +206,7 @@ const tokensBody = (kit: Kit, model: DetailsModel) => () => {
 const sectionsOf = (kit: Kit, model: DetailsModel, handlers: Handlers): Section[] => {
   const { row, inside } = model
   const activity: Section = { key: 'activity', title: 'Activity', count: plural(stepCount(row), 'step'), body: activityBody(kit, row) }
-  if (isShell(row)) return [{ key: 'brief', title: 'The command it runs', count: '', body: briefBody(kit, row) }, activity]
+  if (isShell(row)) return [{ key: 'brief', title: 'The command it runs', count: '', body: briefBody(kit, model, handlers) }, activity]
   const started: Section = {
     key: 'started',
     title: 'Agents and shells it started',
@@ -180,7 +214,7 @@ const sectionsOf = (kit: Kit, model: DetailsModel, handlers: Handlers): Section[
     body: startedBody(kit, model, handlers),
   }
   return [
-    { key: 'brief', title: 'The brief it was given', count: '', body: briefBody(kit, row) },
+    { key: 'brief', title: 'The brief it was given', count: '', body: briefBody(kit, model, handlers) },
     ...(model.isMaster || inside.length > 0 ? [started] : []),
     activity,
     { key: 'files', title: 'Files touched', count: `${(row.files?.length ?? 0) + (row.droppedFiles ?? 0)}`, body: filesBody(kit, row) },
@@ -188,31 +222,31 @@ const sectionsOf = (kit: Kit, model: DetailsModel, handlers: Handlers): Section[
   ]
 }
 
+/**
+ * A section's header and, while it is open, its body, the card's own padding apart: no
+ * line can be drawn between them, so the space that surrounds the card also divides it.
+ */
 const sectionCard = (kit: Kit, model: DetailsModel, handlers: Handlers, section: Section) => {
   const { Box, Text, Button } = kit
   const isOpen = model.sections[section.key]
   return (
-    <Box flexDirection="column" borderStyle={BORDER} borderColor={COLOR.line}>
-      <Box flexDirection="row" alignItems="center" gap={SPACE[8]} padding={SPACE[12]}>
-        <Box flexGrow={1} flexShrink={1}>
+    <Box {...CARD} gap={GAP[12]}>
+      <Box flexDirection="row" alignItems="center" gap={GAP[8]}>
+        <Box flexDirection="row" {...FLEXES}>
           <Button key={`section-${section.key}`} plain label={section.title} onPress={handlers.toggleSection(section.key)}>
             <Text weight="medium">{section.title}</Text>
           </Button>
         </Box>
         {section.count !== '' && mutedLine(kit, section.count)}
-        {mutedLine(kit, chevronOf(isOpen))}
+        {marker(kit, isOpen)}
       </Box>
-      {isOpen && (
-        <Box flexDirection="column" gap={SPACE[8]} padding={SPACE[12]}>
-          {section.body()}
-        </Box>
-      )}
+      {isOpen && section.body()}
     </Box>
   )
 }
 
 const chip = ({ Box, Text }: Kit, text: string) => (
-  <Box backgroundColor={COLOR.fill} paddingY={SPACE[4]} paddingX={SPACE[8]}>
+  <Box {...SHAPE} backgroundColor={COLOR.fill} paddingY={PAD[4]} paddingX={PAD[8]}>
     <Text size="footnote" color={COLOR.text}>
       {text}
     </Text>
@@ -220,55 +254,55 @@ const chip = ({ Box, Text }: Kit, text: string) => (
 )
 
 const detailsHeader = (kit: Kit, model: DetailsModel, handlers: Handlers) => {
-  const { Box, Text, Button } = kit
+  const { Box, Text } = kit
   const { row } = model
   return (
-    <Box flexDirection="column" gap={SPACE[12]}>
-      <Box flexDirection="row" alignItems="center" gap={SPACE[8]}>
-        <Box flexGrow={1} flexShrink={1}>{mutedLine(kit, pathOf(row, model.rows))}</Box>
-        <Box flexShrink={0}>
-          <Button key="close-details" label={model.closeLabel} onPress={handlers.closeDetails}>
-            <Text size="footnote">{model.closeLabel}</Text>
-          </Button>
+    <Box flexDirection="column" gap={GAP[12]} flexShrink={0}>
+      <Box flexDirection="row" alignItems="center" gap={GAP[8]}>
+        <Box flexDirection="row" {...FLEXES}>
+          {mutedLine(kit, pathOf(row, model.rows))}
         </Box>
+        {textButton(kit, 'close-details', model.closeLabel, model.closeLabel, handlers.closeDetails)}
       </Box>
-      <Box flexDirection="row" alignItems="center" gap={SPACE[8]}>
+      <Box flexDirection="row" alignItems="center" gap={GAP[8]}>
         {dot(kit, row)}
-        <Box flexGrow={1} flexShrink={1}>
-          <Text size="heading" weight="medium">
+        <Box flexDirection="row" {...FLEXES}>
+          <Text size="title" weight="medium">
             {titleOf(row)}
           </Text>
         </Box>
       </Box>
-      <Box flexDirection="row" flexWrap="wrap" gap={SPACE[8]}>
+      <Box flexDirection="row" flexWrap="wrap" gap={GAP[8]}>
         {chipsOf(row, model.at).map(text => chip(kit, text))}
       </Box>
     </Box>
   )
 }
 
-const doingNowCard = ({ Box, Text }: Kit, row: Dispatch) => (
-  <Box flexDirection="column" gap={SPACE[4]} padding={SPACE[12]} borderStyle={BORDER} borderColor={COLOR.line}>
-    <Text size="footnote" color={COLOR.muted}>
-      Doing now
-    </Text>
-    <Text color={hasFailed(row) ? COLOR.error : COLOR.text}>{doingNow(row)}</Text>
-  </Box>
-)
+const doingNowCard = (kit: Kit, row: Dispatch) => {
+  const { Box, Text } = kit
+  return (
+    <Box {...CARD}>
+      {inset(
+        kit,
+        <Box flexDirection="column" gap={GAP[4]}>
+          <Text size="footnote" color={COLOR.muted}>
+            Doing now
+          </Text>
+          <Text color={hasFailed(row) ? COLOR.error : COLOR.text}>{doingNow(row)}</Text>
+        </Box>,
+      )}
+    </Box>
+  )
+}
 
 /** The details of one row, as one region with a 16px edge. */
 export const drawDetails = (kit: Kit, model: DetailsModel, handlers: Handlers) => {
   const { Box } = kit
   return (
-    <Box
-      flexDirection="column"
-      flexGrow={1}
-      flexShrink={1}
-      gap={SPACE[16]}
-      padding={SPACE[16]}
-    >
+    <Box flexDirection="column" gap={GAP[16]} padding={PAD[16]} {...FLEXES}>
       {detailsHeader(kit, model, handlers)}
-      <Box flexDirection="column" gap={SPACE[8]}>
+      <Box flexDirection="column" gap={GAP[8]}>
         {doingNowCard(kit, model.row)}
         {sectionsOf(kit, model, handlers).map(section => sectionCard(kit, model, handlers, section))}
       </Box>

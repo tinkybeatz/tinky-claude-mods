@@ -109,6 +109,8 @@ declare module 'claude-code' {
       details: DetailsView
       /** Which sections of the details pane are open. */
       sections: Record<DetailsSection, boolean>
+      /** The row whose brief the person asked to see whole; empty when none. A long brief opens cut short. */
+      wholeBrief: string
       /** The account's rate-limit windows, drawn as bars in the footer; empty off a subscription. */
       limits: UsageLimit[]
       /** True while the pane is closed because godmode's side pane is up, so that pane going brings it back. */

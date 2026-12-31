@@ -21,7 +21,14 @@ export const dotSvg = (color: string, isShell: boolean, isDimmed: boolean) => {
   return svg(DOT_SIZE, DOT_SIZE, shape)
 }
 
-export const LIMIT_BAR = { width: 96, height: 4 } as const
+/**
+ * A limit's bar is as wide as the room between its name and its figure, which no call
+ * reports. The drawing is far wider than any pane and is given a height alone: the surface
+ * narrows a picture to its slot, and `preserveAspectRatio="none"` lets the bar stretch to
+ * the slot instead of shrinking with it. The corner radius across is the one that reads
+ * round once narrowed to a typical slot of a quarter of the drawing's width.
+ */
+export const LIMIT_BAR = { width: 1000, height: 4, radiusX: 8, radiusY: 2 } as const
 const LIMIT_TRACK_OPACITY = 0.12
 const LIMIT_WARN_PERCENT = 70
 const LIMIT_ERROR_PERCENT = 90
@@ -33,12 +40,12 @@ const limitColor = (percent: number) => {
 
 /** One rate-limit window as a bar: accent as it fills, the error colour when nearly full. */
 export const limitBarSvg = (percent: number) => {
-  const { width, height } = LIMIT_BAR
-  const radius = height / 2
+  const { width, height, radiusX, radiusY } = LIMIT_BAR
   const filled = Math.round((Math.max(0, Math.min(100, percent)) / 100) * width)
-  const track = `<rect width="${width}" height="${height}" rx="${radius}" fill="${SVG_COLOR.neutral}" fill-opacity="${LIMIT_TRACK_OPACITY}"/>`
-  const bar = filled > 0 ? `<rect width="${filled}" height="${height}" rx="${radius}" fill="${limitColor(percent)}"/>` : ''
-  return svg(width, height, track + bar)
+  const round = `rx="${radiusX}" ry="${radiusY}"`
+  const track = `<rect width="${width}" height="${height}" ${round} fill="${SVG_COLOR.neutral}" fill-opacity="${LIMIT_TRACK_OPACITY}"/>`
+  const bar = filled > 0 ? `<rect width="${filled}" height="${height}" ${round} fill="${limitColor(percent)}"/>` : ''
+  return `<svg xmlns="${XMLNS}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${track}${bar}</svg>`
 }
 
 export const TOKEN_CHART = { height: 56, barWidth: 8, gap: 4, radius: 2, minBar: 4 } as const
