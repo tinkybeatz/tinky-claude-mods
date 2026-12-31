@@ -68,11 +68,19 @@ const tokenBar = (x: number, barHeight: number, paint: string) => {
   return `<path d="${outline}" ${paint}/>`
 }
 
-export const tokenChartWidth = (count: number) =>
+const chartWidthFor = (count: number) =>
   Math.max(TOKEN_CHART.barWidth, count * (TOKEN_CHART.barWidth + TOKEN_CHART.gap) - TOKEN_CHART.gap)
 
-/** Tokens per minute as bars, the tallest filling the chart and the latest minute in the accent colour. */
-export const tokenChartSvg = (values: readonly number[]) => {
+/**
+ * Tokens per minute as bars, the tallest filling the chart and the latest minute in the
+ * accent colour. The drawing is always as wide as the most bars a row keeps, whatever it holds now, and
+ * is placed with a fixed height. Drawn as an image, a chart sized by its own markup has
+ * no height until that image loads, and a chart that grows a bar changes shape once it is
+ * wider than its slot: either moved everything under it each time a request ended, which
+ * threw the pane's scroll about. `preserveAspectRatio="none"` lets a narrow slot squeeze
+ * the bars instead of shrinking the chart's height.
+ */
+export const tokenChartSvg = (values: readonly number[], mostBars: number) => {
   const { height, barWidth, gap, minBar } = TOKEN_CHART
   const tallest = Math.max(1, ...values)
   const bars = values.map((value, index) => {
@@ -83,5 +91,6 @@ export const tokenChartSvg = (values: readonly number[]) => {
       : `fill="${SVG_COLOR.neutral}" fill-opacity="${TOKEN_REST_OPACITY}"`
     return tokenBar(index * (barWidth + gap), barHeight, paint)
   })
-  return svg(tokenChartWidth(values.length), height, bars.join(''))
+  const width = chartWidthFor(Math.max(mostBars, values.length))
+  return `<svg xmlns="${XMLNS}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${bars.join('')}</svg>`
 }

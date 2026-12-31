@@ -18,7 +18,8 @@ import {
 } from './desktop-model'
 import { dot, inset, marker, stepLine, textButton } from './desktop-parts'
 import type { Handlers } from './desktop-parts'
-import { tokenChartSvg } from './desktop-svg'
+import { TOKEN_CHART, tokenChartSvg } from './desktop-svg'
+import { MAX_TOKEN_SAMPLES } from './record'
 import { CARD, COLOR, COLUMNS, FLEXES, GAP, PAD, SHAPE } from './desktop-theme'
 import type { Kit } from './desktop-theme'
 import { formatCount } from './format'
@@ -171,15 +172,12 @@ const tokenLine = ({ Box, Text }: Kit, name: string, tokens: number) => (
   </Box>
 )
 
-/**
- * The chart is given no size: it then takes its drawing's own, and the surface narrows it
- * to the section when thirty minutes of bars are wider than the pane.
- */
+/** The chart's box is reserved at one height, so nothing under it moves while its picture is redrawn. */
 const tokenChart = (kit: Kit, row: Dispatch) => {
   const { Svg } = kit
   const values = (row.tokenSamples ?? []).map(sample => sample.tokens)
   if (values.length === 0) return mutedLine(kit, NO_TOKENS)
-  return <Svg source={tokenChartSvg(values)} alt={TOKEN_CHART_ALT} />
+  return <Svg source={tokenChartSvg(values, MAX_TOKEN_SAMPLES)} alt={TOKEN_CHART_ALT} height={TOKEN_CHART.height} />
 }
 
 const tokensBody = (kit: Kit, model: DetailsModel) => () => {

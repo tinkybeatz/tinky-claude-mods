@@ -44,14 +44,22 @@ export const tagOf = (row: Dispatch) => (isShell(row) ? SHELL_TAG : activityTag(
 export const durationOf = (row: Dispatch, at: number) =>
   formatDuration((row.endedAt ?? Math.max(at, row.startedAt)) - row.startedAt)
 
+/** A version part of a model id is one or two digits; a longer run of digits is its release date. */
+const VERSION_PART = /^\d{1,2}$/
+
 /**
- * A model's family name, as people say it: `claude-opus-5-6` reads `Opus`. An id that is
- * not one of the vendor's own is shown as it is.
+ * A model's name as people say it, family then version: `claude-opus-5-6` reads
+ * `Opus 5.6`, wherever the id puts its version, and a release date is left out. An id that
+ * is not one of the vendor's own is shown as it is.
  */
 export const modelName = (model: string | undefined) => {
   if (model === undefined || !model.startsWith(MODEL_PREFIX)) return model
-  const family = model.slice(MODEL_PREFIX.length).split('-').find(part => /^[a-z]+$/i.test(part))
-  return family === undefined ? model : `${family.charAt(0).toUpperCase()}${family.slice(1)}`
+  const parts = model.slice(MODEL_PREFIX.length).split('-')
+  const family = parts.find(part => /^[a-z]+$/i.test(part))
+  if (family === undefined) return model
+  const version = parts.filter(part => VERSION_PART.test(part)).join('.')
+  const name = `${family.charAt(0).toUpperCase()}${family.slice(1)}`
+  return version === '' ? name : `${name} ${version}`
 }
 
 const tokenParts = (row: Dispatch) => [

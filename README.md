@@ -240,7 +240,7 @@ the VS Code and mobile surfaces through the same code), the panel has a second l
 The terminal layout is unchanged.
 
 - **The list.** One card per agent or shell the main thread started, with its title, what
-  it is doing now, and one line of duration, model (by its family name, `Opus`), tokens in
+  it is doing now, and one line of duration, model (by its family name and version, `Opus 5.6`), tokens in
   and out, and how many agents and shells are inside it. Click the title to expand the
   card into the tree of everything it started, at any depth; a `+` or `−` at the end of the
   title's row says which way it is. Click a row of the tree for a short drawer: what it is

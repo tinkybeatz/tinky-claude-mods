@@ -211,17 +211,19 @@ test('a section header and its markers read the same in every card of the detail
   expect(new Set(slots).size).toBe(1)
 })
 
-test('a model shows by its family name, and an id that is not a vendor one as it is', async ($, on) => {
-  expect(modelName('claude-opus-5-6')).toBe('Opus')
-  expect(modelName('claude-3-5-sonnet-20991231')).toBe('Sonnet')
+test('a model shows by its family name and version, and an id that is not a vendor one as it is', async ($, on) => {
+  expect(modelName('claude-opus-5-6')).toBe('Opus 5.6')
+  expect(modelName('claude-3-5-sonnet-20991231')).toBe('Sonnet 3.5')
+  expect(modelName('claude-haiku-5')).toBe('Haiku 5')
+  expect(modelName('claude-opus')).toBe('Opus')
   expect(modelName('test-model')).toBe('test-model')
   expect(modelName(undefined)).toBeUndefined()
 
   const pane = await cardWithLimits($, on)
-  expect(await pane.find({ type: 'Text', text: /· Opus ·/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /· Opus 5\.6 ·/ })).toBeDefined()
   expect(await pane.find({ text: /claude-opus/ })).toBeUndefined()
   await pane.press({ key: `details-${MASTER}` })
-  expect(await pane.find({ type: 'Text', text: 'Opus' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: 'Opus 5.6' })).toBeDefined()
   expect(await pane.find({ text: /claude-opus/ })).toBeUndefined()
 })
 

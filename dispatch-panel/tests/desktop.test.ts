@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { MAX_STEPS } from '../hooks/record'
+import { TOKEN_CHART, tokenChartSvg } from '../hooks/desktop-svg'
+import { MAX_STEPS, MAX_TOKEN_SAMPLES } from '../hooks/record'
 import {
   CHILD,
   LIST_COLUMNS,
@@ -187,6 +188,28 @@ test('the mark of a card and of a section opens and closes it, as its title does
   expect(await pane.find({ text: MASTER_BRIEF })).toBeUndefined()
   await pane.press({ key: 'mark-brief' })
   expect(await pane.find({ text: MASTER_BRIEF })).toBeDefined()
+})
+
+test('the token chart keeps one size and one shape, however many minutes it holds', async ($, on) => {
+  const few = tokenChartSvg([3, 9], MAX_TOKEN_SAMPLES)
+  const many = tokenChartSvg(Array.from({ length: MAX_TOKEN_SAMPLES }, (_, minute) => minute + 1), MAX_TOKEN_SAMPLES)
+  const frame = (source: string) => /<svg [^>]*>/.exec(source)?.[0]
+
+  expect(frame(few)).toBeDefined()
+  expect(frame(few)).toBe(frame(many))
+  expect(frame(few)).toContain('preserveAspectRatio="none"')
+
+  world(on)
+  await checkoutFix($)
+  const stream = $.turn.step({ turnId: 'turn-1', index: 0, model: MODEL, messageCount: 3, agentId: MASTER })
+  for await (const _chunk of stream) {
+    // drain the step, so the master has one request to chart
+  }
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+  await pane.press({ key: 'section-tokens' })
+  const heights = (await pane.findAll({ type: 'Svg' })).map(drawing => drawing.props.height)
+  expect(heights).toContain(TOKEN_CHART.height)
 })
 
 test('a section header hides and shows its body', async ($, on) => {
