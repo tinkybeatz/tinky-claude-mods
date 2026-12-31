@@ -1,12 +1,12 @@
-import type { RenderElement } from 'claude-code'
+import type { RenderElement, Space } from 'claude-code'
 
 import type { Dispatch, DetailsSection, DispatchStep, DispatchTab } from '../types'
 import { DOT_SIZE, dotSvg } from './desktop-svg'
-import { BUTTON_INSET, COLOR, COLUMNS, FLEXES, GAP, markerOf } from './desktop-theme'
+import { BUTTON_INSET, COLOR, COLUMNS, FLEXES, GAP, PAD, markerOf } from './desktop-theme'
 import type { Kit } from './desktop-theme'
 import { formatClock } from './format'
 import { activityTone } from './kinds'
-import { isShell } from './desktop-model'
+import { hasFailed, isShell, titleOf } from './desktop-model'
 import { isRunning } from './state'
 
 /** The pieces the list and the details pane both draw, and what a press on either can do. */
@@ -20,7 +20,15 @@ export type Handlers = {
   closeDetails: () => unknown
   toggleSection: (section: DetailsSection) => () => unknown
   toggleBrief: (id: string) => () => unknown
+  /** Opens or closes, in place, a row of the list of what the shown row started. */
+  toggleStarted: (id: string) => () => unknown
 }
+
+export const OPEN_DETAILS = 'Open full details'
+
+export const detailsLabel = (row: Dispatch) => `${OPEN_DETAILS} of ${titleOf(row)}`
+
+export const nowColor = (row: Dispatch) => (hasFailed(row) ? COLOR.error : COLOR.text)
 
 /** The mark says nothing the row's own text does not, so a reader that cannot see it loses nothing. */
 const DECORATIVE = ''
@@ -32,18 +40,30 @@ export const dot = ({ Svg }: Kit, row: Dispatch) => (
 /**
  * A row's mark and, beside it, everything the row says, in one column. The mark sits in a
  * Box one text line tall, so it is centred on the title's line however many lines follow,
- * and every line of the column starts at one edge.
+ * and every line of the column starts at one edge. The lines are 4px apart unless they
+ * are blocks of several lines each, which need more to read as separate.
  */
-export const marked = (kit: Kit, row: Dispatch, lines: RenderElement[]) => {
+export const marked = (kit: Kit, row: Dispatch, lines: RenderElement[], gap: Space = GAP[4]) => {
   const { Box } = kit
   return (
     <Box flexDirection="row" alignItems="flex-start" gap={GAP[8]}>
       <Box height={1} alignItems="center" flexShrink={0}>
         {dot(kit, row)}
       </Box>
-      <Box flexDirection="column" gap={GAP[4]} {...FLEXES}>
+      <Box flexDirection="column" gap={gap} {...FLEXES}>
         {lines}
       </Box>
+    </Box>
+  )
+}
+
+/** One level of a tree is 16px; a spacing step takes no multiple, so a deeper row is nested once per level. */
+export const indented = (kit: Kit, depth: number, child: RenderElement): RenderElement => {
+  if (depth <= 0) return child
+  const { Box } = kit
+  return (
+    <Box flexDirection="column" paddingLeft={PAD[16]}>
+      {indented(kit, depth - 1, child)}
     </Box>
   )
 }

@@ -127,3 +127,21 @@ export const checkoutFix = async ($: Engine, brief = MASTER_BRIEF) => {
   await startShell($, CHILD)
 }
 
+type Pane = Awaited<ReturnType<typeof mountDesktop>>
+
+/** From the details of the row that started it: opens a row in place, then its own details from there. */
+export const openStartedDetails = async (pane: Pane, id: string) => {
+  await pane.press({ key: `started-${id}` })
+  await pane.press({ key: `started-details-${id}` })
+}
+
+/** Stops a running agent or shell, as the main thread does: its row ends as stopped. */
+export const stop = ($: Engine, id: string) => $.tool.call({ tool: 'TaskStop', tool_use_id: `stop ${id}`, task_id: id })
+
+/** One finished request of an agent: 800 tokens in and 200 out. */
+export const request = async ($: Engine, agentId: string) => {
+  const stream = $.turn.step({ turnId: `turn ${agentId}`, index: 0, model: MODEL, messageCount: 3, agentId })
+  for await (const _chunk of stream) {
+    // drain the step
+  }
+}

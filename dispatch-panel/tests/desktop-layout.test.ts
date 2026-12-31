@@ -3,8 +3,8 @@ import { expect, test } from 'claude-code/testing'
 import { BRIEF_PREVIEW, modelName } from '../hooks/desktop-model'
 import { BUTTON_INSET, CARD, GAP, PAD, spaceFor } from '../hooks/desktop-theme'
 import { SURFACE_METRICS } from '../hooks/surface-metrics'
-import { LONG_BRIEF, SCENES, cardWithLimits, detailsAlone, detailsBesideList, emptyList, openCard, rootOf } from './desktop-scenes'
-import { BODY_ROWS, CHILD, LIST_COLUMNS, LONER, MASTER, paneProps, spawn, world } from './desktop-world'
+import { LONG_BRIEF, SCENES, cardWithLimits, detailsAlone, detailsBesideList, detailsWithOpenRow, emptyList, openCard, rootOf } from './desktop-scenes'
+import { BODY_ROWS, CHILD, LIST_COLUMNS, LONER, MASTER, SHELL_ID, openStartedDetails, paneProps, spawn, world } from './desktop-world'
 import { SPACING_PROPS, boxes, changedProps, childNodes, everyNode, hasBorder, nodeOf, padsSides, textLefts } from './tree-walk'
 import type { Node } from './tree-walk'
 
@@ -158,7 +158,7 @@ test('a card and a row of its tree keep their shape when their details are open'
   const cardAfter = keyed(await rootOf(pane), MASTER)
   expect(cardBefore && cardAfter && changedProps(cardBefore, cardAfter)).toEqual(['borderColor'])
 
-  await pane.press({ key: `started-${LONER}` })
+  await openStartedDetails(pane, LONER)
   const rowAfter = keyed(await rootOf(pane), LONER)
   expect(rowBefore && hasBorder(rowBefore)).toBe(true)
   expect(rowBefore && rowAfter && changedProps(rowBefore, rowAfter)).toEqual(['backgroundColor'])
@@ -207,8 +207,55 @@ test('a section header and its markers read the same in every card of the detail
     node.type === 'Text' && ['+', '−'].includes(`${String(node.children[0])}`) ? [JSON.stringify(around.at(-2)?.props)] : [],
   )
 
-  expect(slots).toHaveLength(5)
+  // Five sections, and the three rows of what it started.
+  expect(slots).toHaveLength(8)
   expect(new Set(slots).size).toBe(1)
+})
+
+test('a started row opened in the details starts its title and everything under it at one edge', async ($, on) => {
+  const root = await rootOf(await detailsWithOpenRow($, on))
+  const lefts = textLefts(keyed(root, CHILD) ?? root)
+
+  // The title, two labels, what it is doing, three steps, the line of figures and the way to its details.
+  expect(lefts).toHaveLength(9)
+  expect(uniq(lefts)).toHaveLength(1)
+})
+
+test('a started row is one shape closed and open, running and ended, agent and shell', async ($, on) => {
+  const pane = await detailsWithOpenRow($, on)
+  const open = await rootOf(pane)
+  const shape = (root: Node, id: string) => JSON.stringify({ ...keyed(root, id)?.props, key: '' })
+
+  await pane.press({ key: `started-${CHILD}` })
+  const closed = await rootOf(pane)
+
+  expect(keyed(open, CHILD)?.props.padding).toBe(PAD[8])
+  expect(keyed(open, CHILD)?.props.backgroundColor).toBeDefined()
+  expect(hasBorder(keyed(open, CHILD) ?? open)).toBe(true)
+  expect(shape(closed, CHILD)).toBe(shape(open, CHILD))
+  for (const id of [LONER, SHELL_ID]) expect(shape(open, id)).toBe(shape(open, CHILD))
+})
+
+test('the rows of what a row started are 4px apart, and an open one spaces its parts with the 4 and 8 steps only', async ($, on) => {
+  const root = await rootOf(await detailsWithOpenRow($, on))
+  const row = keyed(root, CHILD)
+  const list = everyNode(root).find(({ node }) => node.props.key === CHILD)?.around.at(-1)
+  const gaps = boxes(row ?? root).flatMap(box => (box.props.gap === undefined ? [] : [box.props.gap]))
+
+  expect(row).toBeDefined()
+  expect(list?.props.gap).toBe(GAP[4])
+  expect(gaps).toContain(GAP[4])
+  expect(gaps).toContain(GAP[8])
+  expect(gaps.filter(gap => gap !== GAP[4] && gap !== GAP[8])).toEqual([])
+})
+
+test('a row started by a started row is indented one level, and a row the shown row started itself by none', async ($, on) => {
+  const root = await rootOf(await detailsWithOpenRow($, on))
+  const holderOf = (id: string) => everyNode(root).find(({ node }) => node.props.key === id)?.around.at(-1)
+
+  expect(holderOf(SHELL_ID)?.props.paddingLeft).toBe(PAD[16])
+  expect(holderOf(CHILD)?.props.paddingLeft).toBeUndefined()
+  expect(holderOf(LONER)?.props.paddingLeft).toBeUndefined()
 })
 
 test('a model shows by its family name and version, and an id that is not a vendor one as it is', async ($, on) => {
@@ -241,7 +288,7 @@ test('a long brief is drawn as markdown, cut short until the person asks for all
   expect((await pane.find({ key: 'brief-whole' }))?.text).toBe('Show less')
 
   // Another row's details, then back: the brief opens cut short again.
-  await pane.press({ key: `started-${LONER}` })
+  await openStartedDetails(pane, LONER)
   expect(await pane.find({ key: 'brief-whole' })).toBeUndefined()
 })
 

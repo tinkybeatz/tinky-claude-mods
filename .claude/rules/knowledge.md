@@ -548,3 +548,21 @@ button whatever `plain` says".
 - **An agent's shell cannot capture the screen** until the program that hosts it has the
   macOS Screen Recording permission: `screencapture -l` answers "could not create image
   from window".
+
+Learned while making the rows of `dispatch-panel`'s details open in place (1.7.0, 2026-12-31).
+
+- **A row is listed in the details of every row above it.** A shell a subagent started
+  shows under the subagent's details and under its master's. View state kept by row id for
+  such a list (`startedOpen`) is emptied where the desktop layout opens another row's
+  details and where it closes them, or a row opened under one would be open under the
+  other.
+- **Keys must differ between the list and the details.** Beside the list, both are drawn
+  in one tree, so a control of the details has its own prefix (`started-`,
+  `started-mark-`, `started-details-`) and never reuses the list's `toggle-`, `mark-` or
+  `details-`: a test's `press` and `find` take the first match.
+- **The preview cuts a scene at its `rows`.** A state that sits below the pane's first
+  screen is not in the picture: close a section above it in the scene, or give the scene
+  more `rows`. That number only sizes the picture; the pane is mounted with its own.
+- **`everyNode` builds new objects on every walk.** Two walks of one tree never give the
+  same object for one element, so a test finds an element again by its `key`, not by
+  identity.

@@ -5,18 +5,22 @@ import {
   briefPreview,
   chipsOf,
   doingNow,
-  hasFailed,
+  glanceSteps,
   isLongBrief,
   isShell,
   newestFirst,
+  nowLabel,
+  nowOf,
   pathOf,
   plural,
+  shortOf,
   shortPath,
   stepCount,
+  summaryOf,
   titleOf,
   tokensInside,
 } from './desktop-model'
-import { dot, inset, marker, stepLine, textButton } from './desktop-parts'
+import { OPEN_DETAILS, detailsLabel, dot, indented, inset, marked, marker, nowColor, stepLine, textButton } from './desktop-parts'
 import type { Handlers } from './desktop-parts'
 import { TOKEN_CHART, tokenChartSvg } from './desktop-svg'
 import { MAX_TOKEN_SAMPLES } from './record'
@@ -39,6 +43,8 @@ export type DetailsModel = {
   sections: Readonly<Record<DetailsSection, boolean>>
   /** True once the person asked for the whole of this row's brief; a long one opens cut short. */
   isBriefWhole: boolean
+  /** The rows of what it started that the person opened in place, by row id. */
+  startedOpen: Readonly<Record<string, boolean>>
   /** `Close` beside the list; `Back` when the details took the list's place. */
   closeLabel: string
 }
@@ -54,6 +60,7 @@ type Section = {
 const NO_FILES = 'No files read or changed'
 const NO_STEPS = 'Nothing logged yet'
 const NO_BRIEF = 'No brief was recorded'
+const LAST_STEPS = 'Last steps'
 const NO_TOKENS = 'No request has finished yet'
 const TOKEN_CHART_ALT = 'Tokens used in each minute that had a request, oldest first'
 const BRIEF_TOGGLE = { whole: 'Show less', cut: 'Show all' } as const
@@ -91,20 +98,72 @@ const briefBody = (kit: Kit, model: DetailsModel, handlers: Handlers) => () => {
   )
 }
 
-const startedRow = (kit: Kit, handlers: Handlers, row: Dispatch) => {
-  const { Box, Text, Button } = kit
+/** A label and, 4px under it, what it names: the pair reads as one block. */
+const labelled = (kit: Kit, label: string, lines: RenderElement[]) => {
+  const { Box } = kit
   return (
-    <Box key={row.id} flexDirection="row" alignItems="center" gap={GAP[8]} padding={PAD[8]} {...SHAPE} backgroundColor={COLOR.fill}>
-      {dot(kit, row)}
+    <Box flexDirection="column" gap={GAP[4]}>
+      {mutedLine(kit, label)}
+      {lines}
+    </Box>
+  )
+}
+
+/**
+ * What a started row shows once opened in place: enough to tell whether it needs a look,
+ * without leaving the details of the row that started it. Everything else it keeps is one
+ * press away, in its own details.
+ */
+const startedGlance = (kit: Kit, model: DetailsModel, handlers: Handlers, row: Dispatch): RenderElement[] => {
+  const { Box, Text } = kit
+  const steps = glanceSteps(row)
+  const summary = summaryOf(
+    row,
+    model.inside.flatMap(inside => (inside.row.parentId === row.id ? [inside.row] : [])),
+  )
+  return [
+    inset(
+      kit,
+      <Box flexDirection="column" gap={GAP[8]}>
+        {labelled(kit, nowLabel(row), [<Text color={nowColor(row)}>{nowOf(row)}</Text>])}
+        {labelled(kit, LAST_STEPS, steps.length === 0 ? [mutedLine(kit, NO_STEPS)] : steps.map(step => stepLine(kit, row, step)))}
+        {summary !== '' && mutedLine(kit, summary)}
+      </Box>,
+    ),
+    <Box flexDirection="row">
+      {textButton(kit, `started-details-${row.id}`, detailsLabel(row), OPEN_DETAILS, handlers.openDetails(row.id))}
+    </Box>,
+  ]
+}
+
+/**
+ * A row of what the shown row started. Its Box is the same closed and open, so opening it
+ * changes what it holds and nothing of its shape.
+ */
+const startedRow = (kit: Kit, model: DetailsModel, handlers: Handlers, { row, depth }: Descendant) => {
+  const { Box, Text, Button } = kit
+  const title = titleOf(row)
+  const isOpen = model.startedOpen[row.id] === true
+  const toggle = handlers.toggleStarted(row.id)
+  const header = (
+    <Box flexDirection="row" alignItems="center" gap={GAP[8]}>
       <Box flexDirection="row" {...FLEXES}>
-        <Button key={`started-${row.id}`} plain label={titleOf(row)} onPress={handlers.openDetails(row.id)} />
+        <Button key={`started-${row.id}`} plain label={title} onPress={toggle} />
       </Box>
-      <Box flexShrink={1} minWidth={0}>
-        <Text size="footnote" color={COLOR.muted} wrap="truncate-end">
-          {doingNow(row)}
+      <Box flexShrink={0}>
+        <Text size="footnote" tabular color={COLOR.muted}>
+          {shortOf(row, model.at)}
         </Text>
       </Box>
+      {marker(kit, `started-mark-${row.id}`, `${isOpen ? 'Collapse' : 'Expand'} ${title}`, isOpen, toggle)}
     </Box>
+  )
+  return indented(
+    kit,
+    depth,
+    <Box key={row.id} flexDirection="column" padding={PAD[8]} {...SHAPE} backgroundColor={COLOR.fill}>
+      {marked(kit, row, [header, ...(isOpen ? startedGlance(kit, model, handlers, row) : [])], GAP[8])}
+    </Box>,
   )
 }
 
@@ -113,7 +172,7 @@ const startedBody = (kit: Kit, model: DetailsModel, handlers: Handlers) => () =>
   if (model.inside.length === 0) return inset(kit, mutedLine(kit, 'Nothing yet'))
   return (
     <Box flexDirection="column" gap={GAP[4]}>
-      {model.inside.map(({ row }) => startedRow(kit, handlers, row))}
+      {model.inside.map(inside => startedRow(kit, model, handlers, inside))}
     </Box>
   )
 }
@@ -287,7 +346,7 @@ const doingNowCard = (kit: Kit, row: Dispatch) => {
           <Text size="footnote" color={COLOR.muted}>
             Doing now
           </Text>
-          <Text color={hasFailed(row) ? COLOR.error : COLOR.text}>{doingNow(row)}</Text>
+          <Text color={nowColor(row)}>{doingNow(row)}</Text>
         </Box>,
       )}
     </Box>

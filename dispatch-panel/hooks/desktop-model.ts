@@ -1,4 +1,4 @@
-import type { Dispatch, DispatchStep } from '../types'
+import type { Dispatch, DispatchStep, FileTouchKind } from '../types'
 import { formatCount, formatDuration } from './format'
 import { activityTag } from './kinds'
 import { isRunning } from './state'
@@ -18,6 +18,8 @@ const META_JOIN = ' · '
 const SHOWN_PATH_SEGMENTS = 3
 /** A drawer is a glance: the full log is one press away, in the details. */
 const DRAWER_STEPS = 2
+/** A row opened in the details is a glance too, one step longer: it has the pane's width. */
+const GLANCE_STEPS = 3
 /** A brief longer than this opens cut short: it can run to 2,000 characters, and the sections under it matter as much. */
 export const BRIEF_PREVIEW = 320
 const CUT_MARK = ' …'
@@ -74,6 +76,55 @@ const known = (parts: readonly (string | undefined)[]) =>
 export const metaOf = (row: Dispatch, at: number, insideCount: number) =>
   known([durationOf(row, at), modelName(row.model), ...tokenParts(row), `${insideCount} inside`]).join(META_JOIN)
 
+/** A started row's short line beside its title; an agent not classified yet has no tag. */
+export const shortOf = (row: Dispatch, at: number) => known([tagOf(row), durationOf(row, at)]).join(META_JOIN)
+
+const NOW_LABEL = { running: 'Doing now', ended: 'Ended' } as const
+
+export const nowLabel = (row: Dispatch) => (isRunning(row) ? NOW_LABEL.running : NOW_LABEL.ended)
+
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+
+/**
+ * What a row is doing, or how it ended. Every end is logged as the row's last step
+ * ("handed back its result", "was stopped"), which says more than the status word does.
+ */
+export const nowOf = (row: Dispatch) => {
+  if (isRunning(row)) return doingNow(row)
+  const end = row.steps?.at(-1)?.text
+  return end === undefined ? statusWord(row) : sentence(end)
+}
+
+const CHANGING: ReadonlySet<FileTouchKind> = new Set(['edit', 'new'])
+
+/** A count in words, left out at zero: a row that read nothing does not say "read 0 files". */
+const some = (count: number, word: string) => (count === 0 ? undefined : plural(count, word))
+
+const withVerb = (verb: string, what: string | undefined) => (what === undefined ? undefined : `${verb} ${what}`)
+
+/** The files a row touched, as how many it changed and how many it only read. */
+const fileParts = (row: Dispatch) => {
+  const files = row.files ?? []
+  const changed = files.filter(file => CHANGING.has(file.kind)).length
+  return [withVerb('changed', some(changed, 'file')), withVerb('read', some(files.length - changed, 'file'))]
+}
+
+/** What a row started itself, agents then shells, in one part: "started 1 agent and 2 shells". */
+const startedPart = (started: readonly Dispatch[]) => {
+  const shells = started.filter(isShell).length
+  const kinds = known([some(started.length - shells, 'agent'), some(shells, 'shell')])
+  return kinds.length === 0 ? undefined : `started ${kinds.join(' and ')}`
+}
+
+/**
+ * The one line that sums up a row opened in the details. A shell is its command; an agent
+ * is its model, its tokens, its files and what it started, each left out when not known.
+ */
+export const summaryOf = (row: Dispatch, started: readonly Dispatch[]) => {
+  if (isShell(row)) return row.command ?? row.purpose
+  return known([modelName(row.model), ...tokenParts(row), ...fileParts(row), startedPart(started)]).join(META_JOIN)
+}
+
 export const chipsOf = (row: Dispatch, at: number) =>
   known([statusWord(row), durationOf(row, at), modelName(row.model), tagOf(row), ...tokenParts(row)])
 
@@ -106,6 +157,8 @@ export const briefPreview = (brief: string) => {
 export const newestFirst = (steps: readonly DispatchStep[] | undefined) => [...(steps ?? [])].reverse()
 
 export const drawerSteps = (row: Dispatch) => newestFirst(row.steps).slice(0, DRAWER_STEPS)
+
+export const glanceSteps = (row: Dispatch) => newestFirst(row.steps).slice(0, GLANCE_STEPS)
 
 export const stepCount = (row: Dispatch) => (row.steps?.length ?? 0) + (row.droppedSteps ?? 0)
 

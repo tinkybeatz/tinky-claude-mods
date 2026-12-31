@@ -11,8 +11,11 @@ import {
   WIDE_COLUMNS,
   checkoutFix,
   mountDesktop,
+  openStartedDetails,
   paneProps,
+  request,
   spawn,
+  stop,
   world,
   worldWithLimits,
 } from './desktop-world'
@@ -95,14 +98,32 @@ export const detailsBesideList = async ($: Engine, on: On) => {
   await pane.press({ key: `toggle-${MASTER}` })
   await pane.press({ key: `details-${MASTER}` })
   await pane.redraw(paneProps(WIDE_COLUMNS))
-  await pane.press({ key: `started-${LONER}` })
+  await openStartedDetails(pane, LONER)
   return pane
 }
+
+/** The details of a card with one of the rows it started opened in place, beside a row that has ended. */
+export const detailsWithOpenRow = async ($: Engine, on: On) => {
+  world(on)
+  await checkoutFix($, LONG_BRIEF)
+  await request($, CHILD)
+  await stop($, LONER)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+  // The brief is closed, so the rows are drawn inside the pane's first screen.
+  await pane.press({ key: 'section-brief' })
+  await pane.press({ key: `started-${CHILD}` })
+  return pane
+}
+
+/** The picture's height for the scene with an open row: in the app the pane scrolls, a picture has to hold the row to its last line. */
+const OPEN_ROW_LINES = 44
 
 export const SCENES = [
   { name: 'empty-list', columns: LIST_COLUMNS, rows: BODY_ROWS, build: emptyList },
   { name: 'card-with-limits', columns: LIST_COLUMNS, rows: BODY_ROWS, build: cardWithLimits },
   { name: 'open-card', columns: LIST_COLUMNS, rows: BODY_ROWS, build: openCard },
   { name: 'details-alone', columns: LIST_COLUMNS, rows: BODY_ROWS, build: detailsAlone },
+  { name: 'details-open-row', columns: LIST_COLUMNS, rows: OPEN_ROW_LINES, build: detailsWithOpenRow },
   { name: 'details-beside-list', columns: WIDE_COLUMNS, rows: BODY_ROWS, build: detailsBesideList },
 ] as const

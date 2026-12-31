@@ -251,11 +251,18 @@ The terminal layout is unchanged.
 - **The details.** The card's **Details**, or a drawer's **Open full details**, opens a
   second region: the path from the main thread, the title, chips (status, duration, model,
   activity, tokens), what it is doing now, then sections that open and close: the brief it
-  was given, the agents and shells it started (each opens its own details), its step log,
+  was given, the agents and shells it started, its step log,
   the files it read, edited or created, and its tokens per minute with totals. The brief
   is drawn as markdown; one longer than 320 characters opens as its first lines, with
   **Show all**. A card of the list shows every section, and its totals add what everything
   it started used. A shell shows its command and its steps.
+- **The agents and shells it started.** Each is a row with its title, its activity tag and
+  duration, and a `+` or `−`. Click the title or the mark to open the row in place; several
+  can be open at once. An open row shows what it is doing now (or how it ended), its last
+  three steps, one line with its model, tokens in and out, the files it changed and read
+  and what it started itself (for a shell, its command), and **Open full details**, which
+  opens that row's own details. A row started by one of these rows is indented under it.
+  The open rows close again when the details close or turn to another row.
 - **Width.** Opening the details asks the app to widen the pane toward the conversation,
   the list keeping its width, and closing asks the width back. Where the app does not
   grant it, the details take the list's place and the control reads **Back**.

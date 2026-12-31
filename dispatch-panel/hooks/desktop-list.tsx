@@ -1,9 +1,9 @@
 import type { RenderElement } from 'claude-code'
 
 import type { Dispatch, DispatchTab, UsageLimit } from '../types'
-import { doingNow, drawerSteps, durationOf, glanceOf, hasFailed, metaOf, tagOf, titleOf } from './desktop-model'
+import { doingNow, drawerSteps, durationOf, glanceOf, metaOf, tagOf, titleOf } from './desktop-model'
 import type { Masters } from './desktop-model'
-import { inset, marked, marker, stepLine, textButton } from './desktop-parts'
+import { OPEN_DETAILS, detailsLabel, indented, inset, marked, marker, nowColor, stepLine, textButton } from './desktop-parts'
 import type { Handlers } from './desktop-parts'
 import { LIMIT_BAR, limitBarSvg } from './desktop-svg'
 import { CARD, COLOR, COLUMNS, FLEXES, GAP, PAD, SHAPE } from './desktop-theme'
@@ -34,12 +34,7 @@ const EMPTY_TEXT: Readonly<Record<DispatchTab, string>> = { active: 'Nothing run
 const TAB_LABEL: Readonly<Record<DispatchTab, string>> = { active: 'Active', finished: 'Finished' }
 const TABS = ['active', 'finished'] as const
 const NOTHING_INSIDE = 'It started no agents or shells.'
-const OPEN_DETAILS = 'Open full details'
 const DETAILS = 'Details'
-
-const nowColor = (row: Dispatch) => (hasFailed(row) ? COLOR.error : COLOR.text)
-
-const detailsLabel = (row: Dispatch) => `${OPEN_DETAILS} of ${titleOf(row)}`
 
 /** What a row of the tree shows once opened: what it is doing, its last steps, and the way to its details. */
 const drawer = (kit: Kit, handlers: Handlers, row: Dispatch): RenderElement[] => {
@@ -81,17 +76,6 @@ const treeLine = (kit: Kit, view: ListView, handlers: Handlers, row: Dispatch) =
           {durationOf(row, view.at)}
         </Text>
       </Box>
-    </Box>
-  )
-}
-
-/** One level of the tree is 16px; a spacing step takes no multiple, so a deeper row is nested once per level. */
-const indented = (kit: Kit, depth: number, child: RenderElement): RenderElement => {
-  if (depth <= 0) return child
-  const { Box } = kit
-  return (
-    <Box flexDirection="column" paddingLeft={PAD[16]}>
-      {indented(kit, depth - 1, child)}
     </Box>
   )
 }

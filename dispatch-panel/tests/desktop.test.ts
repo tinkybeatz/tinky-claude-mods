@@ -15,12 +15,17 @@ import {
   WIDE_COLUMNS,
   checkoutFix,
   mountDesktop,
+  openStartedDetails,
   paneProps,
   readFile,
+  request,
   spawn,
   startShell,
+  stop,
   world,
 } from './desktop-world'
+import { rootOf } from './desktop-scenes'
+import { boxes, wordsOf } from './tree-walk'
 
 test('the pane draws the terminal layout on the terminal and the graphical one on the desktop', async ($, on) => {
   world(on)
@@ -133,7 +138,7 @@ test('the details of a subagent that started nothing leave out what it started a
   await pane.press({ key: 'section-tokens' })
   await pane.press({ key: 'section-files' })
 
-  await pane.press({ key: `started-${LONER}` })
+  await openStartedDetails(pane, LONER)
 
   expect(await pane.find({ type: 'Text', text: `Main thread  ›  ${MASTER}` })).toBeDefined()
   expect(await pane.find({ key: 'section-started' })).toBeUndefined()
@@ -150,7 +155,7 @@ test('the details of a subagent list the files it touched and the shell it start
   await pane.press({ key: `details-${MASTER}` })
   await pane.press({ key: 'section-files' })
 
-  await pane.press({ key: `started-${CHILD}` })
+  await openStartedDetails(pane, CHILD)
 
   expect(await pane.find({ key: `started-${SHELL_ID}` })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: 'cart/__tests__/totals.test.ts' })).toBeDefined()
@@ -163,13 +168,174 @@ test('the details of a shell show its command, and no files or tokens', async ($
   const pane = await mountDesktop($)
   await pane.press({ key: `details-${MASTER}` })
 
-  await pane.press({ key: `started-${SHELL_ID}` })
+  await openStartedDetails(pane, SHELL_ID)
 
   expect((await pane.find({ key: 'section-brief' }))?.text).toBe('The command it runs')
   expect(await pane.find({ type: 'Text', text: SHELL_COMMAND })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: `${MASTER}  ›  ${CHILD}` })).toBeDefined()
   expect(await pane.find({ key: 'section-activity' })).toBeDefined()
   for (const name of ['started', 'files', 'tokens']) expect(await pane.find({ key: `section-${name}` })).toBeUndefined()
+})
+
+type Pane = Awaited<ReturnType<typeof mountDesktop>>
+
+/** Everything a started row says in the details, in reading order. */
+const startedWords = async (pane: Pane, id: string) => {
+  const row = boxes(await rootOf(pane)).find(box => box.props.key === id)
+  return row === undefined ? [] : wordsOf(row)
+}
+
+const SUMMARY_OF_CHILD = 'Opus 5.6 · 800 in · 200 out · changed 1 file · read 2 files · started 1 shell'
+
+test('a started row opens and closes in place, by its title and by its mark, and the details stay on the row that started it', async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+
+  expect(await startedWords(pane, CHILD)).toEqual([CHILD, '0s', '+'])
+
+  await pane.press({ key: `started-${CHILD}` })
+  expect(await pane.find({ key: `started-details-${CHILD}` })).toBeDefined()
+  expect((await pane.find({ key: `started-mark-${CHILD}` }))?.text).toBe('−')
+  expect(await pane.find({ type: 'Text', text: 'Main thread' })).toBeDefined()
+  expect(await pane.find({ type: 'Markdown', text: MASTER_BRIEF })).toBeDefined()
+
+  await pane.press({ key: `started-${CHILD}` })
+  expect(await startedWords(pane, CHILD)).toEqual([CHILD, '0s', '+'])
+
+  await pane.press({ key: `started-mark-${CHILD}` })
+  expect(await pane.find({ key: `started-details-${CHILD}` })).toBeDefined()
+  await pane.press({ key: `started-mark-${CHILD}` })
+  expect(await pane.find({ key: `started-details-${CHILD}` })).toBeUndefined()
+})
+
+test('an open row of a running agent shows what it is doing, its last three steps, one line of figures and the way to its details, in that order', async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  await readFile($, CHILD, 'cart/money.ts')
+  await request($, CHILD)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+
+  await pane.press({ key: `started-${CHILD}` })
+
+  // Four steps were logged; the oldest, reading totals.ts, is left to the row's own details.
+  expect(await startedWords(pane, CHILD)).toEqual([
+    CHILD,
+    '0s',
+    '−',
+    'Doing now',
+    'thinking',
+    'Last steps',
+    '0:00',
+    'reading money.ts',
+    '0:00',
+    'running tests',
+    '0:00',
+    'editing totals.test.ts',
+    SUMMARY_OF_CHILD,
+    'Open full details',
+  ])
+})
+
+test('an open row of an agent that is over says how it ended, and leaves out the figures it never had', async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  await stop($, LONER)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+
+  await pane.press({ key: `started-${LONER}` })
+
+  // It made no request, touched no file and started nothing: only its model is known.
+  expect(await startedWords(pane, LONER)).toEqual([
+    LONER,
+    '0s',
+    '−',
+    'Ended',
+    'Was stopped',
+    'Last steps',
+    '0:00',
+    'was stopped',
+    'Opus 5.6',
+    'Open full details',
+  ])
+})
+
+test('an open row of a shell shows its command where an agent shows its figures', async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+
+  await pane.press({ key: `started-${SHELL_ID}` })
+
+  expect(await startedWords(pane, SHELL_ID)).toEqual([
+    SHELL_TITLE,
+    'shell · 0s',
+    '−',
+    'Doing now',
+    'Running',
+    'Last steps',
+    'Nothing logged yet',
+    SHELL_COMMAND,
+    'Open full details',
+  ])
+})
+
+test('several started rows are open at once, and closing one leaves the others open', async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+
+  await pane.press({ key: `started-${LONER}` })
+  await pane.press({ key: `started-mark-${SHELL_ID}` })
+  expect(await pane.find({ key: `started-details-${LONER}` })).toBeDefined()
+  expect(await pane.find({ key: `started-details-${SHELL_ID}` })).toBeDefined()
+  expect(await pane.find({ key: `started-details-${CHILD}` })).toBeUndefined()
+
+  await pane.press({ key: `started-${LONER}` })
+  expect(await pane.find({ key: `started-details-${LONER}` })).toBeUndefined()
+  expect(await pane.find({ key: `started-details-${SHELL_ID}` })).toBeDefined()
+})
+
+test("an open row's Open full details leads to that row's own details, where the rows it started are closed", async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+  await pane.press({ key: `started-${CHILD}` })
+  await pane.press({ key: `started-${SHELL_ID}` })
+
+  await pane.press({ key: `started-details-${CHILD}` })
+
+  expect(await pane.find({ type: 'Text', text: `Main thread  ›  ${MASTER}` })).toBeDefined()
+  expect(await pane.find({ type: 'Markdown', text: 'Write one test that fails today.' })).toBeDefined()
+  // The shell was open under the master's details; under the child's it starts closed.
+  expect(await startedWords(pane, SHELL_ID)).toEqual([SHELL_TITLE, 'shell · 0s', '+'])
+})
+
+test('the open rows are forgotten when the details close, and when they turn to another row and back', async ($, on) => {
+  world(on)
+  await checkoutFix($)
+  const pane = await mountDesktop($)
+  await pane.press({ key: `details-${MASTER}` })
+  await pane.redraw(paneProps(WIDE_COLUMNS))
+  await pane.press({ key: `started-${CHILD}` })
+
+  await pane.press({ key: 'close-details' })
+  await pane.press({ key: `details-${MASTER}` })
+  expect(await pane.find({ key: `started-${CHILD}` })).toBeDefined()
+  expect(await pane.find({ key: `started-details-${CHILD}` })).toBeUndefined()
+
+  await pane.press({ key: `started-${CHILD}` })
+  await pane.press({ key: `started-details-${CHILD}` })
+  // Beside the list, the master's card is the way back to its details.
+  await pane.press({ key: `details-${MASTER}` })
+  expect(await pane.find({ key: `started-${CHILD}` })).toBeDefined()
+  expect(await pane.find({ key: `started-details-${CHILD}` })).toBeUndefined()
 })
 
 test('the mark of a card and of a section opens and closes it, as its title does', async ($, on) => {
@@ -245,7 +411,7 @@ test('opening the details asks for a wider pane, draws beside the list once it i
   expect(await pane.find({ key: 'section-brief' })).toBeDefined()
 
   // Another row's details need no new width.
-  await pane.press({ key: `started-${CHILD}` })
+  await openStartedDetails(pane, CHILD)
   expect(widths).toHaveLength(1)
 
   await pane.press({ key: 'close-details' })

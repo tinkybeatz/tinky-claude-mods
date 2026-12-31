@@ -31,6 +31,7 @@ const expanded = atom({ plugin: 'dispatch-panel', key: 'expanded' } as const, {}
 const details = atom({ plugin: 'dispatch-panel', key: 'details' } as const, NO_DETAILS)
 const sections = atom({ plugin: 'dispatch-panel', key: 'sections' } as const, DEFAULT_SECTIONS)
 const wholeBrief = atom({ plugin: 'dispatch-panel', key: 'wholeBrief' } as const, NO_BRIEF)
+const startedOpen = atom({ plugin: 'dispatch-panel', key: 'startedOpen' } as const, {} as Record<string, boolean>)
 
 /**
  * A surface's pane widths as last drawn: `list` with the details closed, `widened` with
@@ -63,6 +64,8 @@ function askWidth($: EngineInterface, columns: number) {
 /** Opens a row's details. From another row's details the pane is already wide, so only the row changes. */
 async function openDetails($: EngineInterface, surface: string, id: string) {
   const open = (await read($, details)) ?? NO_DETAILS
+  // A row is listed in the details of every row above it, and starts closed in each.
+  if (open.id !== id) await update($, startedOpen, () => ({}))
   if (open.id !== '') {
     await update($, details, () => ({ id, listColumns: open.listColumns }))
     return
@@ -79,6 +82,7 @@ async function closeDetails($: EngineInterface) {
   // Only the details read above are closed: a press may have opened another row's meanwhile.
   await update($, details, current => (current?.id === open.id ? NO_DETAILS : (current ?? NO_DETAILS)))
   const isClosed = ((await read($, details)) ?? NO_DETAILS).id === ''
+  if (isClosed) await update($, startedOpen, () => ({}))
   if (isClosed && open.listColumns > 0) await askWidth($, open.listColumns)
 }
 
@@ -103,6 +107,7 @@ function handlersFor($: EngineInterface, surface: string): Handlers {
     toggleSection: (section: DetailsSection) => () => update($, sections, open => flip(open ?? DEFAULT_SECTIONS, section)),
     // One id, not a set: another row's brief opens cut short again, as a brief does the first time.
     toggleBrief: id => () => update($, wholeBrief, shown => (shown === id ? NO_BRIEF : id)),
+    toggleStarted: id => () => update($, startedOpen, open => flip<string>(open ?? {}, id)),
   }
 }
 
@@ -148,6 +153,7 @@ export async function renderGraphical($: EngineInterface, e: GraphicalPaneInput)
       inside: descendantsOf(masters.tree, shown.id),
       sections: (await read($, sections)) ?? DEFAULT_SECTIONS,
       isBriefWhole: ((await read($, wholeBrief)) ?? NO_BRIEF) === shown.id,
+      startedOpen: (await read($, startedOpen)) ?? {},
       closeLabel: isBesideList ? CLOSE_LABEL.split : CLOSE_LABEL.replace,
     },
     handlers,

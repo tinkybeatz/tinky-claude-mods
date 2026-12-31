@@ -111,6 +111,12 @@ declare module 'claude-code' {
       sections: Record<DetailsSection, boolean>
       /** The row whose brief the person asked to see whole; empty when none. A long brief opens cut short. */
       wholeBrief: string
+      /**
+       * The rows the person opened in place in the details' list of started agents and
+       * shells, by row id. Emptied when the details close or turn to another row: a row is
+       * listed in the details of each row above it, and opens closed in each.
+       */
+      startedOpen: Record<string, boolean>
       /** The account's rate-limit windows, drawn as bars in the footer; empty off a subscription. */
       limits: UsageLimit[]
       /** True while the pane is closed because godmode's side pane is up, so that pane going brings it back. */

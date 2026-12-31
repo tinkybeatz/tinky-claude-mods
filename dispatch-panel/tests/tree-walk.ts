@@ -31,6 +31,14 @@ export const everyNode = (root: Node, around: readonly Node[] = []): { node: Nod
 
 export const boxes = (root: Node) => everyNode(root).flatMap(({ node }) => (node.type === 'Box' ? [node] : []))
 
+/** What an element says, in reading order: each Text's words, and the label of a Button that holds no Text. */
+export const wordsOf = (root: Node): string[] =>
+  everyNode(root).flatMap(({ node }) => {
+    if (node.type === 'Text') return [node.children.filter(child => typeof child === 'string').join('')]
+    if (node.type === 'Button' && childNodes(node).length === 0) return typeof node.props.label === 'string' ? [node.props.label] : []
+    return []
+  })
+
 export const hasBorder = (node: Node) => typeof node.props.borderStyle === 'string' && node.props.borderStyle !== ''
 
 export const SPACING_PROPS = [
